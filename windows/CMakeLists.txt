@@ -2,11 +2,11 @@
 # CMP0091 must be NEW before project() enables C++; the bundled native targets
 # use static CRTs and must not depend on a developer machine's debug DLLs.
 cmake_minimum_required(VERSION 3.20)
-project(creator_roundtable LANGUAGES CXX)
+project(creator_distill LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "CreatorRoundtable")
+set(BINARY_NAME "CreatorDistill")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

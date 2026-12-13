@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_expert_workflow.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_graph_topics.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_graph_checkpoint.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_graph_topics.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_graph_checkpoint.dart';
 
 void main() {
   test('主题归类续跑重用相同输入的已保存批次，主题库变化后重新归类', () async {

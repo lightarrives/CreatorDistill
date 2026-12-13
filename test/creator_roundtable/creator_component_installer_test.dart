@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_component_installer.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_component_installer.dart';
 
 void main() {
   for (final corrupt in [false, true]) {

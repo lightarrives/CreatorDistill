@@ -5,7 +5,7 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_graph.dart';
+import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_graph.dart';
 
 void main() {
   testWidgets('点击前置连线只回到支持先后顺序的那一段', (tester) async {

@@ -1,8 +1,8 @@
-﻿; 博主圆桌（Creator Roundtable）Windows 安装器（Inno Setup 6）。
+﻿; 博主蒸馏（Creator Distiller）Windows 安装器（Inno Setup 6）。
 ;
 ; 用法（在 Windows 上，已装 Inno Setup 6）：
 ;   iscc /DMyAppVersion=1.0.0 installer.iss
-;   产出：Output\CreatorRoundtable_1.0.0_windows_x64.exe
+;   产出：Output\CreatorDistill_1.0.0_windows_x64.exe
 ;
 ; 默认仅在目标机器未安装 WebView2 Runtime 时，通过微软官方引导程序按需在线安装（安装包体积显著减小）。
 ; 如需离线捆绑，可额外传入：/DMyWebView2Installer=<MicrosoftEdgeWebView2RuntimeInstallerX64.exe 路径>
@@ -14,13 +14,13 @@
   #define MySourceDir AddBackslash(ExtractFileDir(ExtractFileDir(RemoveBackslash(SourcePath)))) + "build\windows\x64\runner\Release"
 #endif
 
-#define MyAppName "博主圆桌"
+#define MyAppName "博主蒸馏"
 #define MyAppPublisher "cn.qkfintech.zhiban.roundtable"
-#define MyAppExeName "CreatorRoundtable.exe"
+#define MyAppExeName "CreatorDistill.exe"
 #define MyAppExeFull MySourceDir + "\" + MyAppExeName
 
 #if !FileExists(MyAppExeFull)
-  #error 找不到 CreatorRoundtable.exe，请先运行 flutter build windows --release
+  #error 找不到 CreatorDistill.exe，请先运行 flutter build windows --release
 #endif
 
 #if !FileExists(MySourceDir + "\msvcp140.dll") || !FileExists(MySourceDir + "\vcruntime140.dll") || !FileExists(MySourceDir + "\vcruntime140_1.dll")
@@ -43,7 +43,7 @@
 #endif
 
 [Setup]
-; 博主圆桌独立版专用稳定 AppId，不与知办AI商业版或社区版共用。
+; 博主蒸馏独立版专用稳定 AppId，不与知办AI商业版或社区版共用。
 AppId={{E4A7D291-6C38-4F1B-9A5E-8B204D7C1F63}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -53,7 +53,7 @@ PrivilegesRequired=admin
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=Output
-OutputBaseFilename=CreatorRoundtable_{#MyAppVersion}_windows_x64
+OutputBaseFilename=CreatorDistill_{#MyAppVersion}_windows_x64
 SetupIconFile=..\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
@@ -67,7 +67,7 @@ CloseApplications=yes
 RestartApplications=yes
 SetupLogging=yes
 ; 把版本号写进生成的 setup.exe 文件属性（资源管理器 → 属性 → 详细信息 → 文件版本）。
-; VersionInfoVersion 需为数字版本（如 1.0.0.2）；由 CreatorRoundtable.exe 的 GetVersionNumbersString 提供。
+; VersionInfoVersion 需为数字版本（如 1.0.0.2）；由 CreatorDistill.exe 的 GetVersionNumbersString 提供。
 VersionInfoVersion={#MyAppFileVersion}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}

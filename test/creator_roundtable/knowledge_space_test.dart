@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/asset_scope_picker.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/knowledge_space.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/knowledge_scope.dart';
+import 'package:creator_distill/pages/creator_roundtable/asset_scope_picker.dart';
+import 'package:creator_distill/pages/creator_roundtable/knowledge_space.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/knowledge_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

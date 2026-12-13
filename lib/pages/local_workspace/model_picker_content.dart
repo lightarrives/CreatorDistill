@@ -1,7 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:creator_roundtable/models/llm_model_option.dart';
-import 'package:creator_roundtable/pages/model_service/widgets/add_provider_dialog.dart'
+import 'package:creator_distill/models/llm_model_option.dart';
+import 'package:creator_distill/pages/model_service/widgets/add_provider_dialog.dart'
     show ProviderIcon;
 import 'package:zhiban_ui/zhiban_ui.dart';
 

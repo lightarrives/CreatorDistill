@@ -4,9 +4,9 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_asset_workflow.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_expert_workflow.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_subtitles.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_asset_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_subtitles.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

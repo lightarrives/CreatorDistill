@@ -135,7 +135,7 @@ ButtonStyle roundtableSecondaryButtonStyle({
       ),
     );
 
-/// Unified theme for all dialogs in the Creator Roundtable workspace so modals
+/// Unified theme for all dialogs in the Creator Distiller workspace so modals
 /// match the calm slate/cyan visual language without bright Material blue.
 ThemeData roundtableDialogTheme(BuildContext context) =>
     applyRoundtableTheme(Theme.of(context));

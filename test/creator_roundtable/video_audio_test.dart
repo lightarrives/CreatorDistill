@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:ffi';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_runtime_sources.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_runtime_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/video_audio.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_expert_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/video_audio.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

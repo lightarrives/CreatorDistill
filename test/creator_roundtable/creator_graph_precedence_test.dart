@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_graph_precedence.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_graph_checkpoint.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_graph_precedence.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_graph_checkpoint.dart';
 
 void main() {
   test('前置关系续跑跳过已检查的空批次，并保留已保存的关系', () async {

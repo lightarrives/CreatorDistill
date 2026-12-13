@@ -5,12 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zhiban_ui/themes/app_theme.dart';
 
-import 'package:creator_roundtable/config/color_config.dart';
-import 'package:creator_roundtable/routes/route_paths.dart';
+import 'package:creator_distill/config/color_config.dart';
+import 'package:creator_distill/routes/route_paths.dart';
 import 'package:zhiban_ui/utils/platform_utils.dart';
 import 'package:zhiban_ui/widgets/ui_dropdown_menu.dart';
 import 'package:zhiban_ui/widgets/ui_field_style.dart';
-import 'package:creator_roundtable/widgets/ui/ui_page_bar.dart';
+import 'package:creator_distill/widgets/ui/ui_page_bar.dart';
 import 'package:zhiban_ui/widgets/ui_search_field.dart';
 
 import '../creator_roundtable/creator_roundtable_style.dart';

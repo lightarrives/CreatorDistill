@@ -17,23 +17,23 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:creator_roundtable/pages/preview/attachment_preview_panel.dart';
-import 'package:creator_roundtable/pages/preview/attachment_preview_target.dart';
-import 'package:creator_roundtable/pages/preview/native_media_player_panel.dart';
-import 'package:creator_roundtable/pages/local_workspace/local_model_picker.dart';
-import 'package:creator_roundtable/pages/local_workspace/local_workspace_controller.dart';
-import 'package:creator_roundtable/config/client_assets.dart';
-import 'package:creator_roundtable/pages/local_workspace/services/local_workspace_store.dart';
-import 'package:creator_roundtable/pages/local_workspace/services/local_model_client.dart';
-import 'package:creator_roundtable/pages/model_service/models/ai_endpoint_type.dart';
-import 'package:creator_roundtable/pages/model_service/models/ai_provider_config.dart';
-import 'package:creator_roundtable/pages/model_service/models/roundtable_default_models.dart';
-import 'package:creator_roundtable/pages/model_service/providers/model_service_providers.dart';
-import 'package:creator_roundtable/pages/model_service/services/model_modality_classifier.dart';
-import 'package:creator_roundtable/pages/model_service/services/roundtable_media_storage.dart';
-import 'package:creator_roundtable/pages/model_service/widgets/bee_account.dart';
-import 'package:creator_roundtable/routes/route_paths.dart';
-import 'package:creator_roundtable/widgets/ui/ui_network_image.dart';
+import 'package:creator_distill/pages/preview/attachment_preview_panel.dart';
+import 'package:creator_distill/pages/preview/attachment_preview_target.dart';
+import 'package:creator_distill/pages/preview/native_media_player_panel.dart';
+import 'package:creator_distill/pages/local_workspace/local_model_picker.dart';
+import 'package:creator_distill/pages/local_workspace/local_workspace_controller.dart';
+import 'package:creator_distill/config/client_assets.dart';
+import 'package:creator_distill/pages/local_workspace/services/local_workspace_store.dart';
+import 'package:creator_distill/pages/local_workspace/services/local_model_client.dart';
+import 'package:creator_distill/pages/model_service/models/ai_endpoint_type.dart';
+import 'package:creator_distill/pages/model_service/models/ai_provider_config.dart';
+import 'package:creator_distill/pages/model_service/models/roundtable_default_models.dart';
+import 'package:creator_distill/pages/model_service/providers/model_service_providers.dart';
+import 'package:creator_distill/pages/model_service/services/model_modality_classifier.dart';
+import 'package:creator_distill/pages/model_service/services/roundtable_media_storage.dart';
+import 'package:creator_distill/pages/model_service/widgets/bee_account.dart';
+import 'package:creator_distill/routes/route_paths.dart';
+import 'package:creator_distill/widgets/ui/ui_network_image.dart';
 import 'package:zhiban_ui/zhiban_ui.dart';
 
 import 'services/douyin_creator_runtime.dart';
@@ -2694,7 +2694,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         } catch (error) {
           // Non-fatal in test/fake stores; still honor the chosen gender below.
           debugPrint(
-              '[creator-roundtable] failed to persist creator gender: $error');
+              '[creator-distill] failed to persist creator gender: $error');
         }
       }
       final choice = choices[chosen.index];
@@ -4693,7 +4693,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       } while (mounted && _recheckExpertQueue);
     } catch (error) {
       debugPrint(
-          '[creator-roundtable] failed to process expert queue: ${error.runtimeType}');
+          '[creator-distill] failed to process expert queue: ${error.runtimeType}');
     } finally {
       _drainingExpertQueue = false;
     }
@@ -4989,7 +4989,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         } on CreatorWorkflowException catch (error) {
           if (cancel.isCancelled) rethrow;
           debugPrint(
-              '[creator-roundtable] graph topics degraded to fallback: $error');
+              '[creator-distill] graph topics degraded to fallback: $error');
           topics = const [];
         }
         checkGraphActive();
@@ -5009,7 +5009,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         } on CreatorWorkflowException catch (error) {
           if (cancel.isCancelled) rethrow;
           debugPrint(
-              '[creator-roundtable] graph precedence degraded to empty: $error');
+              '[creator-distill] graph precedence degraded to empty: $error');
           precedence = const [];
         }
         checkGraphActive();
@@ -7790,21 +7790,21 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           await getSaveLocation(suggestedName: '$name.${kind.extension}');
       if (target != null) await XFile(file.path).saveTo(target.path);
     } on FileSystemException catch (error) {
-      debugPrint('[creator-roundtable] asset file error: $error');
+      debugPrint('[creator-distill] asset file error: $error');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('找不到对应的本地资产文件，请重新生成。')),
         );
       }
     } on FormatException catch (error) {
-      debugPrint('[creator-roundtable] asset format error: $error');
+      debugPrint('[creator-distill] asset format error: $error');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('资产文件格式异常，无法打开。')),
         );
       }
     } catch (error) {
-      debugPrint('[creator-roundtable] open asset failed: $error');
+      debugPrint('[creator-distill] open asset failed: $error');
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('无法打开或保存该文件。')));

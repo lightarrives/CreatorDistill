@@ -5,7 +5,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
-import 'package:creator_roundtable/config/client_assets.dart';
+import 'package:creator_distill/config/client_assets.dart';
 
 import 'creator_expert_workflow.dart';
 import 'douyin_creator_runtime.dart';
@@ -442,7 +442,7 @@ class DouyinCreatorService {
       throw const DouyinCreatorException('解析组件返回了无效数据。');
     }
     if (response['ok'] != true) {
-      debugPrint('[creator-roundtable] ${jsonEncode({
+      debugPrint('[creator-distill] ${jsonEncode({
             'code': response['code'],
             'kind': response['kind'],
             'status': response['status'],

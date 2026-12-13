@@ -1,11 +1,11 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_style.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_expert_workflow.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_graph_topics.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_subtitles.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/douyin_creator_service.dart';
+import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_style.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_graph_topics.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_subtitles.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_service.dart';
 
 void main() {
   test('模型回复解析失败保留原文并区分中断和顶层类型', () {

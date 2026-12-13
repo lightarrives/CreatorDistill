@@ -1,4 +1,4 @@
-import 'package:creator_roundtable/config/client_assets.dart';
+import 'package:creator_distill/config/client_assets.dart';
 import 'dart:convert';
 
 import 'package:flutter/services.dart' show rootBundle;

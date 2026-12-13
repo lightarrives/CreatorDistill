@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:creator_roundtable/pages/model_service/models/ai_provider_config.dart';
-import 'package:creator_roundtable/pages/model_service/services/bee_bridge.dart';
+import 'package:creator_distill/pages/model_service/models/ai_provider_config.dart';
+import 'package:creator_distill/pages/model_service/services/bee_bridge.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -8,8 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhiban_ui/widgets/ui_input.dart';
 import 'package:zhiban_ui/widgets/ui_select.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_chat.dart';
-import 'package:creator_roundtable/pages/local_workspace/services/local_workspace_store.dart';
+import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_chat.dart';
+import 'package:creator_distill/pages/local_workspace/services/local_workspace_store.dart';
 
 class _ChatStore extends Fake implements LocalWorkspaceStore {
   _ChatStore({this.topics = const {}, this.worksByCreator = const {}});

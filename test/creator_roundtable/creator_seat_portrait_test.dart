@@ -6,12 +6,12 @@ import 'dart:ui' as ui;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/config/client_assets.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_seat_layer.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_expert_workflow.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_remote_media.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_seat_portrait.dart';
-import 'package:creator_roundtable/pages/model_service/models/ai_provider_config.dart';
+import 'package:creator_distill/config/client_assets.dart';
+import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_seat_layer.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_remote_media.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_seat_portrait.dart';
+import 'package:creator_distill/pages/model_service/models/ai_provider_config.dart';
 
 class _PortraitAdapter implements HttpClientAdapter {
   _PortraitAdapter(this.reply);

@@ -1,5 +1,5 @@
-import 'package:creator_roundtable/widgets/ui/ui_page_bar.dart';
-import 'package:creator_roundtable/window/windows_window_controls.dart';
+import 'package:creator_distill/widgets/ui/ui_page_bar.dart';
+import 'package:creator_distill/window/windows_window_controls.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:window_manager/window_manager.dart';

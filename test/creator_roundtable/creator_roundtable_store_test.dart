@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_expert_workflow.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_style.dart';
-import 'package:creator_roundtable/pages/local_workspace/services/local_workspace_store.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_style.dart';
+import 'package:creator_distill/pages/local_workspace/services/local_workspace_store.dart';
 
 void main() {
   setUpAll(sqfliteFfiInit);

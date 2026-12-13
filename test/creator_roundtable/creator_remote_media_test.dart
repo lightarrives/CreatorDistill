@@ -5,8 +5,8 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_remote_media.dart';
-import 'package:creator_roundtable/pages/local_workspace/services/local_workspace_store.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_remote_media.dart';
+import 'package:creator_distill/pages/local_workspace/services/local_workspace_store.dart';
 
 class _MediaAdapter implements HttpClientAdapter {
   final requests = <RequestOptions>[];

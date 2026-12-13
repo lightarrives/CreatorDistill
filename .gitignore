@@ -37,3 +37,6 @@ __pycache__/
 /test-results/
 /artifacts/
 /test/**/failures/
+
+# Local Windows installer artifacts
+/windows/packaging/Output/

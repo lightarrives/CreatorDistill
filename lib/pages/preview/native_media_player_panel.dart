@@ -256,7 +256,7 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
 
       final player = Player(
         configuration: const PlayerConfiguration(
-          title: 'Creator Roundtable Media',
+          title: 'Creator Distiller Media',
         ),
       );
       final videoController = widget.audio ? null : VideoController(player);

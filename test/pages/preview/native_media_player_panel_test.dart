@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:creator_roundtable/pages/preview/attachment_preview_panel.dart';
-import 'package:creator_roundtable/pages/preview/attachment_preview_target.dart';
-import 'package:creator_roundtable/pages/preview/native_media_player_panel.dart';
+import 'package:creator_distill/pages/preview/attachment_preview_panel.dart';
+import 'package:creator_distill/pages/preview/attachment_preview_target.dart';
+import 'package:creator_distill/pages/preview/native_media_player_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

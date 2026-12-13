@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/creator_skill_preview.dart';
+import 'package:creator_distill/pages/creator_roundtable/creator_skill_preview.dart';
 
 void main() {
   testWidgets('技能预览在目录、翻节和缩放间保持当前章节，并能下载', (tester) async {

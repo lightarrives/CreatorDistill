@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/config/client_assets.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_scene.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/studio_scene.dart';
+import 'package:creator_distill/config/client_assets.dart';
+import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_scene.dart';
+import 'package:creator_distill/pages/creator_roundtable/studio_scene.dart';
 
 void main() {
   test('八个稳定席位的名牌与人物完整位于场景内，桌子随人数分档', () {

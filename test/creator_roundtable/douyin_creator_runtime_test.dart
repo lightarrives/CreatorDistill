@@ -4,9 +4,9 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/creator_runtime_sources.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/douyin_creator_runtime.dart';
-import 'package:creator_roundtable/pages/creator_roundtable/services/douyin_creator_service.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_runtime_sources.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_runtime.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_service.dart';
 
 void main() {
   testWidgets('抖音读取串行，429 后退避并可取消等待中的任务', (tester) async {
