@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:bot_toast/bot_toast.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -174,6 +176,60 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('蜂桥余额菜单右对齐，刷新后更新金额，充值打开官网', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final launches = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch') {
+        launches.add(call.arguments['url'] as String);
+      }
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var reads = 0;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        beeBalanceProvider
+            .overrideWith((_) async => ++reads == 1 ? '暂不可用' : r'$15.00'),
+      ],
+      child:
+          const MaterialApp(home: Scaffold(body: Center(child: BeeWallet()))),
+    ));
+    await tester.pumpAndSettle();
+    final trigger = find.byType(OutlinedButton);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('暂不可用'), findsOneWidget);
+    expect(find.byType(MenuItemButton), findsNWidgets(2));
+    expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
+    final menu = tester.getRect(find.byType(MenuItemButton).first);
+    final pill = tester.getRect(trigger);
+    expect(menu.right, closeTo(pill.right - 6, 1));
+    expect(menu.top, closeTo(pill.bottom + 13, 1));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(menu.center);
+    await tester.pumpAndSettle();
+    final item =
+        tester.widget<MenuItemButton>(find.byType(MenuItemButton).first);
+    expect(item.style!.overlayColor!.resolve({WidgetState.hovered}),
+        const Color(0xFF304441));
+    await tester.tap(find.text('刷新余额'));
+    await tester.pumpAndSettle();
+    expect(find.text(r'蜂桥余额 $15.00'), findsOneWidget);
+    expect(find.byType(MenuItemButton), findsNothing);
+    expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsOneWidget);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('前往充值'));
+    await tester.pumpAndSettle();
+    expect(launches, [beeWallet]);
+    expect(reads, 2);
+    expect(find.byType(MenuItemButton), findsNothing);
+  });
+
   testWidgets('蜂桥取消、保存失败保留配置，确认后同步模型并支持断开', (tester) async {
     await tester.binding.setSurfaceSize(const Size(990, 700));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -201,7 +257,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     await tap(r'蜂桥余额 $12.34');
-    expect(find.text('前往蜂桥充值 ↗'), findsOneWidget);
+    expect(find.text('前往充值'), findsOneWidget);
     await tap('刷新余额');
     await tap('使用蜂桥账号登录');
     await tap('前往蜂桥登录');

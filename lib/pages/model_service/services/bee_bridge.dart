@@ -6,16 +6,18 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../models/ai_model_config.dart';
 import '../models/ai_provider_config.dart';
+import 'bee_callback_page.dart';
 
 const beeApi = 'https://api.beeaicloud.com/v1';
 const beeWallet = 'https://beeaicloud.com/c-wallet';
 const _issuer = 'https://beeaicloud.com';
 const _client = String.fromEnvironment(
   'BEEBRIDGE_OAUTH_CLIENT_ID',
-  defaultValue: 'zhiban-desktop',
+  defaultValue: 'blogger-distillation',
 );
 const _scope = 'profile:read usage:read api_key:read';
 
@@ -58,13 +60,13 @@ String? beeDollars(Object? available, Object? perUnit) {
 }
 
 Dio _clientForBee() => Dio(
-  BaseOptions(
-    connectTimeout: const Duration(seconds: 10),
-    receiveTimeout: const Duration(seconds: 15),
-    sendTimeout: const Duration(seconds: 10),
-    followRedirects: false,
-  ),
-);
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 15),
+        sendTimeout: const Duration(seconds: 10),
+        followRedirects: false,
+      ),
+    );
 
 Future<String> readBeeBalance(AiProviderConfig p, String key, Dio dio) async {
   if (!supportsBeeBalance(p) || key.trim().isEmpty) {
@@ -102,16 +104,25 @@ class BeeBalanceClient {
   void close() => _dio.close(force: true);
 }
 
+Future<void> _showApp() async {
+  await windowManager.show();
+  await windowManager.focus();
+}
+
 // A login owns just one browser exchange at a time. Account tokens stay in
 // memory for this dialog only. Only the chosen model key is saved on consent.
 class BeeLogin {
-  BeeLogin({Dio? dio, Future<bool> Function(Uri)? open})
-    : _dio = dio ?? _clientForBee(),
-      _open =
-          open ??
-          ((uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
+  BeeLogin({
+    Dio? dio,
+    Future<bool> Function(Uri)? open,
+    Future<void> Function()? showApp,
+  })  : _dio = dio ?? _clientForBee(),
+        _show = showApp ?? _showApp,
+        _open = open ??
+            ((uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
   final Dio _dio;
   final Future<bool> Function(Uri) _open;
+  final Future<void> Function() _show;
   HttpServer? _listener;
   Completer<String>? _pending;
   bool _closed = false;
@@ -121,6 +132,16 @@ class BeeLogin {
   String name = '';
   final _keys = <int, BeeKey>{};
   static const _failed = BeeError('蜂桥授权未完成，请重新登录。');
+
+  Future<bool> _bringToFront() async {
+    try {
+      await _show();
+      return true;
+    } catch (_) {
+      // Window activation must not interrupt the token exchange.
+      return false;
+    }
+  }
 
   void close() {
     _closed = true;
@@ -192,6 +213,8 @@ class BeeLogin {
       'http://127.0.0.1:${server.port}/beebridge/callback',
     );
     final verifier = _nonce(), state = _nonce();
+    String? returnNonce;
+    Timer? returnTimeout;
     final params = {
       'response_type': 'code',
       'client_id': _client,
@@ -247,32 +270,59 @@ class BeeLogin {
             'plain',
             charset: 'utf-8',
           );
-          var accepted = false;
           try {
-            final args = request.uri.queryParametersAll;
-            String? one(String key) =>
-                args[key]?.length == 1 ? args[key]!.single : null;
-            final answer = one('code') ?? one('error');
-            if (!wait.isCompleted &&
-                request.method == 'GET' &&
-                request.uri.path == redirect.path &&
-                request.headers.value('host') == redirect.authority &&
-                one('state') == state &&
-                one('iss') == _issuer &&
-                args.containsKey('code') != args.containsKey('error') &&
-                answer != null &&
-                answer.isNotEmpty &&
-                answer.length <= 4096 &&
-                !answer.contains(RegExp(r'\s'))) {
-              accepted = true;
-              if (args.containsKey('error')) {
-                wait.completeError(const BeeError('未获得授权，原配置保持不变。'));
+            final sameHost =
+                request.headers.value('host') == redirect.authority;
+            if (returnNonce != null &&
+                sameHost &&
+                request.method == 'POST' &&
+                request.uri.path == '/beebridge/return' &&
+                request.headers.value('origin') == redirect.origin &&
+                request.headers.value('X-Return-Nonce') == returnNonce) {
+              returnNonce = null;
+              returnTimeout?.cancel();
+              unawaited(server.close());
+              response.statusCode = await _bringToFront() ? 204 : 503;
+            } else {
+              final args = request.uri.queryParametersAll;
+              String? one(String key) =>
+                  args[key]?.length == 1 ? args[key]!.single : null;
+              final answer = one('code') ?? one('error');
+              if (!_closed &&
+                  !wait.isCompleted &&
+                  request.method == 'GET' &&
+                  request.uri.path == redirect.path &&
+                  sameHost &&
+                  one('state') == state &&
+                  one('iss') == _issuer &&
+                  args.containsKey('code') != args.containsKey('error') &&
+                  answer != null &&
+                  answer.isNotEmpty &&
+                  answer.length <= 4096 &&
+                  !answer.contains(RegExp(r'\s'))) {
+                // Only the manual return button remains active after this
+                // callback. It has no access to the authorization exchange.
+                returnNonce = _nonce();
+                returnTimeout = Timer(const Duration(minutes: 5), () {
+                  unawaited(server.close(force: true));
+                });
+                writeBeeCallbackPage(
+                  response,
+                  nonce: returnNonce!,
+                  denied: args.containsKey('error'),
+                  upgrade: upgrade,
+                );
+                unawaited(_bringToFront());
+                if (args.containsKey('error')) {
+                  wait.completeError(const BeeError('未获得授权，原配置保持不变。'));
+                } else {
+                  wait.complete(answer);
+                }
               } else {
-                wait.complete(answer);
+                response.statusCode = 400;
+                response.write('无效的授权回调');
               }
             }
-            response.statusCode = accepted ? 200 : 400;
-            response.write(accepted ? '已收到授权结果，请返回「博主蒸馏」继续。' : '无效的授权回调');
           } catch (_) {
             response.statusCode = 400;
           }
@@ -292,7 +342,7 @@ class BeeLogin {
     } finally {
       _pending = null;
       _listener = null;
-      unawaited(server.close());
+      if (returnTimeout == null) unawaited(server.close());
     }
     final token = await _request(
       '$_issuer/oauth/token',
@@ -321,8 +371,7 @@ class BeeLogin {
     final id = me['id'] as int;
     if (id <= 0 || upgrade && id != _user) throw _failed;
     _user = id;
-    name =
-        [
+    name = [
           me['display_name'],
           me['username'],
         ].whereType<String>().where((v) => v.trim().isNotEmpty).firstOrNull ??
@@ -333,7 +382,7 @@ class BeeLogin {
     await _authorize(false);
     final seen = <int>{};
     _keys.clear();
-    for (var page = 1; ; page++) {
+    for (var page = 1;; page++) {
       final result = await _api('/api/token/?p=$page&page_size=100');
       final items = result['items'] as List;
       for (final item in items) {

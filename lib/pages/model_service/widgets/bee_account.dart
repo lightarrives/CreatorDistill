@@ -123,54 +123,130 @@ class BeeWallet extends ConsumerWidget {
     final value = ref.watch(beeBalanceProvider);
     final balance = value.hasError ? '暂不可用' : value.value;
     if (balance == null) return const SizedBox.shrink();
-    return PopupMenuButton<String>(
-      tooltip: '蜂桥账户余额 · 刷新或充值',
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, 6),
-      onSelected: (action) {
-        if (action == 'refresh') ref.invalidate(beeBalanceProvider);
-        if (action == 'wallet') _openSite(beeWallet);
-      },
-      itemBuilder: (_) => [
-        PopupMenuItem(enabled: false, child: Text('蜂桥余额  $balance')),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: 'refresh', child: Text('刷新余额')),
-        const PopupMenuItem(value: 'wallet', child: Text('前往蜂桥充值 ↗')),
-      ],
-      child: Container(
-        constraints: BoxConstraints(maxWidth: compact ? 94 : 146),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-        decoration: BoxDecoration(
-          color: RoundtablePalette.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: RoundtablePalette.line),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              value.isLoading
-                  ? Icons.sync
-                  : Icons.account_balance_wallet_outlined,
-              size: 15,
-              color: RoundtablePalette.accent,
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                compact ? balance : '蜂桥余额 $balance',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: RoundtablePalette.ink,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
+    const menuWidth = 164.0;
+    const inset = 6.0;
+    final actionStyle = MenuItemButton.styleFrom(
+      foregroundColor: RoundtablePalette.ink,
+      backgroundColor: Colors.transparent,
+      side: BorderSide.none,
+      iconColor: RoundtablePalette.accent,
+      textStyle: const TextStyle(
+        fontFamily: 'PingFang SC',
+        fontFamilyFallback: ['Microsoft YaHei', 'sans-serif'],
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      minimumSize: const Size(menuWidth - 2 * inset, 42),
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    ).copyWith(
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return RoundtablePalette.selected;
+        }
+        if (states.contains(WidgetState.hovered) ||
+            states.contains(WidgetState.focused)) {
+          return const Color(0xFF304441);
+        }
+        return Colors.transparent;
+      }),
+    );
+    return MenuAnchor(
+      alignmentOffset: const Offset(-menuWidth, 7),
+      style: const MenuStyle(
+        alignment: Alignment.bottomRight,
+        fixedSize: WidgetStatePropertyAll(Size(menuWidth, double.infinity)),
+        padding: WidgetStatePropertyAll(EdgeInsets.all(inset)),
+        backgroundColor: WidgetStatePropertyAll(Color(0xFF2B2D34)),
+        surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: WidgetStatePropertyAll(Colors.black38),
+        elevation: WidgetStatePropertyAll(5),
+        side: WidgetStatePropertyAll(BorderSide(color: Color(0xFF52545B))),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(13))),
         ),
       ),
+      menuChildren: [
+        MenuItemButton(
+          style: actionStyle,
+          leadingIcon: const RotatedBox(
+              quarterTurns: 1, child: Icon(Icons.sync_rounded, size: 20)),
+          onPressed: () => ref.invalidate(beeBalanceProvider),
+          child: const Text('刷新余额'),
+        ),
+        MenuItemButton(
+          style: actionStyle,
+          leadingIcon: const Icon(Icons.credit_card_rounded, size: 19),
+          trailingIcon: const Icon(Icons.north_east_rounded,
+              size: 15, color: RoundtablePalette.secondary),
+          onPressed: () => _openSite(beeWallet),
+          child: const Text('前往充值'),
+        ),
+      ],
+      builder: (context, controller, child) {
+        final open = controller.isOpen;
+        return OutlinedButton(
+          onPressed: () => open ? controller.close() : controller.open(),
+          style: OutlinedButton.styleFrom(
+            backgroundColor: RoundtablePalette.surface,
+            foregroundColor: RoundtablePalette.ink,
+            overlayColor: RoundtablePalette.accent,
+            side: BorderSide(
+                color:
+                    open ? RoundtablePalette.accent : RoundtablePalette.line),
+            shape: const StadiumBorder(),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11),
+            minimumSize: const Size(0, 34),
+            maximumSize: Size(compact ? 122 : 196, double.infinity),
+            visualDensity: VisualDensity.standard,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (value.isLoading)
+                const SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 1.6, color: RoundtablePalette.accent),
+                )
+              else
+                const Icon(Icons.account_balance_wallet_outlined,
+                    size: 16, color: RoundtablePalette.accent),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text.rich(
+                  TextSpan(children: [
+                    if (!compact) const TextSpan(text: '蜂桥余额 '),
+                    TextSpan(
+                      text: balance,
+                      style: const TextStyle(
+                        color: RoundtablePalette.secondary,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ]),
+                  semanticsLabel: '蜂桥余额 $balance，刷新或充值',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Icon(
+                  open
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 17),
+            ],
+          ),
+        );
+      },
     );
   }
 }
