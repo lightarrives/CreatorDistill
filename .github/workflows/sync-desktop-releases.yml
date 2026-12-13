@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   sync:
-    if: github.repository == 'lightarrives/creator-distill'
+    # Bind the publish job to the original repository, even across renames.
+    if: github.repository_id == '1486691668'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

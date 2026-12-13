@@ -7,7 +7,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-RELEASES = "https://api.github.com/repos/lightarrives/creator-distill/releases"
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "lightarrives/CreatorDistill")
+RELEASES = f"https://api.github.com/repos/{REPOSITORY}/releases"
 SYNC = "https://readyagent-release-sync.lqkb123.workers.dev/sync/creator-distill"
 SUFFIX = {"arm64": "macos_arm64.dmg", "x64": "macos_x64.dmg", "windows": "windows_x64.exe"}
 
@@ -53,7 +54,7 @@ def main():
     for asset in assets:
         req = Request(SYNC, data=json.dumps(asset).encode(), headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + os.environ["CREATOR_RELEASE_SYNC_TOKEN"],
-            "User-Agent": "CreatorDistill-Release-Sync/1.0 (+https://github.com/lightarrives/creator-distill)",
+            "User-Agent": f"CreatorDistill-Release-Sync/1.0 (+https://github.com/{REPOSITORY})",
         })
         for attempt in range(3):
             try:

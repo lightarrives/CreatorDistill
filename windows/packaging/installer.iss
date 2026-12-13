@@ -1,4 +1,4 @@
-﻿; 博主蒸馏（Creator Distiller）Windows 安装器（Inno Setup 6）。
+﻿; 博主蒸馏（CreatorDistill）Windows 安装器（Inno Setup 6）。
 ;
 ; 用法（在 Windows 上，已装 Inno Setup 6）：
 ;   iscc /DMyAppVersion=1.0.0 installer.iss

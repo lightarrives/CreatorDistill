@@ -2694,7 +2694,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         } catch (error) {
           // Non-fatal in test/fake stores; still honor the chosen gender below.
           debugPrint(
-              '[creator-distill] failed to persist creator gender: $error');
+              '[CreatorDistill] failed to persist creator gender: $error');
         }
       }
       final choice = choices[chosen.index];
@@ -4693,7 +4693,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       } while (mounted && _recheckExpertQueue);
     } catch (error) {
       debugPrint(
-          '[creator-distill] failed to process expert queue: ${error.runtimeType}');
+          '[CreatorDistill] failed to process expert queue: ${error.runtimeType}');
     } finally {
       _drainingExpertQueue = false;
     }
@@ -4989,7 +4989,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         } on CreatorWorkflowException catch (error) {
           if (cancel.isCancelled) rethrow;
           debugPrint(
-              '[creator-distill] graph topics degraded to fallback: $error');
+              '[CreatorDistill] graph topics degraded to fallback: $error');
           topics = const [];
         }
         checkGraphActive();
@@ -5009,7 +5009,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         } on CreatorWorkflowException catch (error) {
           if (cancel.isCancelled) rethrow;
           debugPrint(
-              '[creator-distill] graph precedence degraded to empty: $error');
+              '[CreatorDistill] graph precedence degraded to empty: $error');
           precedence = const [];
         }
         checkGraphActive();
@@ -7790,21 +7790,21 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           await getSaveLocation(suggestedName: '$name.${kind.extension}');
       if (target != null) await XFile(file.path).saveTo(target.path);
     } on FileSystemException catch (error) {
-      debugPrint('[creator-distill] asset file error: $error');
+      debugPrint('[CreatorDistill] asset file error: $error');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('找不到对应的本地资产文件，请重新生成。')),
         );
       }
     } on FormatException catch (error) {
-      debugPrint('[creator-distill] asset format error: $error');
+      debugPrint('[CreatorDistill] asset format error: $error');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('资产文件格式异常，无法打开。')),
         );
       }
     } catch (error) {
-      debugPrint('[creator-distill] open asset failed: $error');
+      debugPrint('[CreatorDistill] open asset failed: $error');
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('无法打开或保存该文件。')));

@@ -442,7 +442,7 @@ class DouyinCreatorService {
       throw const DouyinCreatorException('解析组件返回了无效数据。');
     }
     if (response['ok'] != true) {
-      debugPrint('[creator-distill] ${jsonEncode({
+      debugPrint('[CreatorDistill] ${jsonEncode({
             'code': response['code'],
             'kind': response['kind'],
             'status': response['status'],

@@ -235,10 +235,10 @@ class CreatorRemoteMedia {
             images++;
           } on DioException catch (error) {
             debugPrint(
-                '[creator-distill] image transport: ${error.type.name}');
+                '[CreatorDistill] image transport: ${error.type.name}');
             if (!cancel.isCancelled) failedImages++;
           } on FormatException catch (error) {
-            debugPrint('[creator-distill] image rejected: ${error.message}');
+            debugPrint('[CreatorDistill] image rejected: ${error.message}');
             if (!cancel.isCancelled) failedImages++;
           } on Exception {
             if (!cancel.isCancelled) failedImages++;
@@ -300,13 +300,13 @@ class CreatorRemoteMedia {
         }
       } on DioException catch (error) {
         debugPrint(
-            '[creator-distill] archive transport: ${error.type.name}');
+            '[CreatorDistill] archive transport: ${error.type.name}');
         if (!cancel.isCancelled) {
           failed++;
           onVideoFailure?.call('连接媒体服务器失败。');
         }
       } on FormatException catch (error) {
-        debugPrint('[creator-distill] archive rejected: ${error.message}');
+        debugPrint('[CreatorDistill] archive rejected: ${error.message}');
         if (!cancel.isCancelled) {
           failed++;
           onVideoFailure?.call(error.message);

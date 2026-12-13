@@ -1,10 +1,10 @@
 <img src="assets/images/creator_roundtable_brand.png" width="64" alt="博主蒸馏图标">
 
-# 博主蒸馏 · Creator Distiller
+# 博主蒸馏 · CreatorDistill
 
 把关注的博主请到同一张圆桌前。导入抖音作品，向多位 AI 专家提同一个问题，比较他们的方法，再点开引用，回到原片核对。
 
-[官网下载](https://lightarrives.com/creator-distill) · [发布记录](https://github.com/lightarrives/creator-distill/releases) · [快速开始](#快速开始) · [源码构建](#源码构建) · [产品设计](docs/design.md) · [反馈问题](https://github.com/lightarrives/creator-distill/issues)
+[官网下载](https://lightarrives.com/creator-distill) · [发布记录](https://github.com/lightarrives/CreatorDistill/releases) · [快速开始](#快速开始) · [源码构建](#源码构建) · [产品设计](docs/design.md) · [反馈问题](https://github.com/lightarrives/CreatorDistill/issues)
 
 ![博主圆桌，五位示例博主入座，底部可选择回答者并提问](docs/screenshots/roundtable.png)
 
@@ -65,8 +65,8 @@
 使用 Flutter 稳定版（项目要求 ≥ 3.35.6，本文验证环境为 3.41.9）。macOS 需要 13.5 或更高版本、Xcode 和 CocoaPods。Windows 构建需要 Visual Studio 2022 的 C++ 桌面开发工具和 WebView2 Runtime。
 
 ```bash
-git clone https://github.com/lightarrives/creator-distill.git
-cd creator-distill
+git clone https://github.com/lightarrives/CreatorDistill.git
+cd CreatorDistill
 flutter pub get
 flutter analyze
 flutter test
@@ -102,7 +102,7 @@ flutter build windows --release
 
 ## 桌面发布与官网下载
 
-在 Codex 中用 `$desktop-release`，项目参数是 `creator-distill`。发布仓库为 `lightarrives/creator-distill`。先核对版本和构建号。普通编译不触发发布。
+在 Codex 中用 `$desktop-release`，项目参数是 `CreatorDistill`。发布仓库为 `lightarrives/CreatorDistill`。先核对版本和构建号。普通编译不触发发布。
 
 1. **macOS** 在 APFS 工作目录中配置本机签名身份 `DEVELOPER_ID_APPLICATION` 和公证钥匙串配置名 `NOTARY_PROFILE`。运行 `bash scripts/package_macos.sh arm64` 或 `bash scripts/package_macos.sh x64`。脚本构建、签名、公证、挂载验收，默认输出到 `artifacts/`。加 `--plan` 只查看版本与文件名。**Windows** 见 [Windows 打包](windows/packaging/README.md)。
 2. 使用 `vX.Y.Z` 标签在 GitHub 创建 Release，上传本次验收通过的包和 SHA-256 校验文件。对应文件名为 `CreatorDistill_X.Y.Z_macos_arm64.dmg`、`CreatorDistill_X.Y.Z_macos_x64.dmg`、`CreatorDistill_X.Y.Z_windows_x64.exe`。允许单独发一个平台。项目暂未启用客户端自动升级，不发布旧的知办 appcast。
@@ -111,9 +111,9 @@ flutter build windows --release
 
 ```sh
 mirror="$HOME/.codex/skills/desktop-release/scripts/desktop.sh"
-bash "$mirror" creator-distill
+bash "$mirror" CreatorDistill
 version=$(awk '/^version:/ {split($2, v, "+"); print v[1]}' pubspec.yaml)
-bash "$mirror" creator-distill --version "$version" --target arm64 --publish
+bash "$mirror" CreatorDistill --version "$version" --target arm64 --publish
 ```
 
 首次上线由维护者部署共享的 downloads 与 release-sync Worker 以及官网。生成独立随机值，分别配置为同步 Worker 和本仓库 Actions 的 `CREATOR_RELEASE_SYNC_TOKEN`，不复用 ReadyAgent 的令牌。确认 Mac 上的 OSS 写权限覆盖 `zhiban-new/creator-distill/desktop/*`。不要在仓库中保存密钥。官网接口为 `/api/creator-distill/download?target=arm64`，也可用 `x64` 和 `windows`，逐个核验跳转、文件名和断点续传。
