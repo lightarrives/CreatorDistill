@@ -246,7 +246,15 @@ extension _DesktopStudio on _CreatorRoundtablePageState {
                       IconButton(
                           key: const ValueKey('roundtable-configure-model'),
                           tooltip: '配置',
-                          icon: const Icon(CupertinoIcons.gear_alt, size: 21),
+                          icon: ListenableBuilder(
+                            listenable: desktopUpdate,
+                            builder: (_, child) => Badge(
+                              isLabelVisible: desktopUpdate.pending,
+                              backgroundColor: RoundtablePalette.accent,
+                              child: child,
+                            ),
+                            child: const Icon(CupertinoIcons.gear_alt, size: 21),
+                          ),
                           onPressed: () => context
                               .go('${RoutePaths.modelService}?scope=roundtable')),
                     ]))

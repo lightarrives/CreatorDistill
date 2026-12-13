@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../updates/desktop_update.dart';
 import 'dart:ui' show ImageFilter;
 import 'dart:convert';
 import 'dart:io';
@@ -445,6 +446,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
 
   @override
   void dispose() {
+    if (desktopUpdate.busyReason == _updateBlocker) desktopUpdate.busyReason = null;
     for (final entry in _syncLogSaveTimers.entries) {
       entry.value.cancel();
       final logs = _syncLogs[entry.key];
@@ -492,9 +494,26 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   bool _guide = false;
   CreatorRoundtableGuideStep _guideStep = CreatorRoundtableGuideStep.model;
 
+  String? _updateBlocker() {
+    if (_runningSyncs.isNotEmpty || _mediaJobs.isNotEmpty ||
+        _backgroundImports.isNotEmpty || _syncKnowledgeRequests.isNotEmpty) {
+      return '正在同步博主作品';
+    }
+    if (_transcribingWorkId != null || _importingSubtitles ||
+        (_analysis?.tasks.any((t) => t.busy || t.info.loading.isNotEmpty) ?? false)) {
+      return '正在解析视频或处理逐字稿';
+    }
+    if (_generating != null || _expertCancels.isNotEmpty || _portraitJobs.isNotEmpty ||
+        _seatBusy.isNotEmpty || _savingSeats || _chatSession.pendingReplies > 0) {
+      return '正在处理圆桌任务';
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
+    desktopUpdate.busyReason = _updateBlocker;
     if (widget.compactHeader) {
       _lifecycle = AppLifecycleListener(onResume: () {
         // macOS hides the window on close. Recheck on the next day's visit.

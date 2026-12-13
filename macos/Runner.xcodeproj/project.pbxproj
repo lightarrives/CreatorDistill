@@ -524,13 +524,14 @@
 			baseConfigurationReference = CAB3A1F3B552ED2B4EC7E4C8 /* Pods-RunnerTests.debug.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				MACOSX_DEPLOYMENT_TARGET = 13.5;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.qkfintech.zhiban.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/知办AI.app/Contents/MacOS/知办AI";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/博主蒸馏.app/Contents/MacOS/博主蒸馏";
 			};
 			name = Debug;
 		};
@@ -539,13 +540,14 @@
 			baseConfigurationReference = EDC394505332914FEAD28A57 /* Pods-RunnerTests.release.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				MACOSX_DEPLOYMENT_TARGET = 13.5;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.qkfintech.zhiban.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/知办AI.app/Contents/MacOS/知办AI";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/博主蒸馏.app/Contents/MacOS/博主蒸馏";
 			};
 			name = Release;
 		};
@@ -554,13 +556,14 @@
 			baseConfigurationReference = B7ACF8A77531EE12D83A6B25 /* Pods-RunnerTests.profile.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				MACOSX_DEPLOYMENT_TARGET = 13.5;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.qkfintech.zhiban.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/知办AI.app/Contents/MacOS/知办AI";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/博主蒸馏.app/Contents/MacOS/博主蒸馏";
 			};
 			name = Profile;
 		};

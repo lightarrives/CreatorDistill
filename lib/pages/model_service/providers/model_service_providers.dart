@@ -592,30 +592,42 @@ class ModelServiceSelection {
       : localId = id,
         catalogEntry = null,
         isRoundtableDefaults = false,
+        isSoftwareUpdate = false,
         isRoundtableMediaStorage = false;
 
   const ModelServiceSelection.draft(CatalogProviderEntry entry)
       : localId = null,
         catalogEntry = entry,
         isRoundtableDefaults = false,
+        isSoftwareUpdate = false,
         isRoundtableMediaStorage = false;
 
   const ModelServiceSelection.roundtableDefaults()
       : localId = null,
         catalogEntry = null,
         isRoundtableDefaults = true,
+        isSoftwareUpdate = false,
         isRoundtableMediaStorage = false;
 
   const ModelServiceSelection.roundtableMediaStorage()
       : localId = null,
         catalogEntry = null,
         isRoundtableDefaults = false,
+        isSoftwareUpdate = false,
         isRoundtableMediaStorage = true;
+
+  const ModelServiceSelection.softwareUpdate()
+      : localId = null,
+        catalogEntry = null,
+        isRoundtableDefaults = false,
+        isSoftwareUpdate = true,
+        isRoundtableMediaStorage = false;
 
   final String? localId;
   final CatalogProviderEntry? catalogEntry;
   final bool isRoundtableDefaults;
   final bool isRoundtableMediaStorage;
+  final bool isSoftwareUpdate;
 }
 
 /// 当前在设置页里选中查看/编辑的服务商（仅桌面端左右分栏布局使用）。

@@ -1,3 +1,5 @@
+import '../../updates/desktop_update.dart';
+import '../../updates/update_widgets.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -59,10 +61,13 @@ class ModelServicePage extends ConsumerWidget {
         roundtableOnly && (selection?.isRoundtableDefaults ?? false);
     final mediaStorageSelected =
         roundtableOnly && (selection?.isRoundtableMediaStorage ?? false);
-    final activeIndex = (defaultsSelected || mediaStorageSelected)
+    final updateSelected = roundtableOnly && (selection?.isSoftwareUpdate ?? false);
+    final activeIndex = (defaultsSelected || mediaStorageSelected || updateSelected)
         ? -1
         : _activeProviderIndex(rows, selection);
-    final activeSelection = defaultsSelected
+    final activeSelection = updateSelected
+        ? const ModelServiceSelection.softwareUpdate()
+        : defaultsSelected
         ? const ModelServiceSelection.roundtableDefaults()
         : mediaStorageSelected
             ? const ModelServiceSelection.roundtableMediaStorage()
@@ -123,7 +128,9 @@ class ModelServicePage extends ConsumerWidget {
                           allowedCatalogIds: allowedSet,
                           onJumpToProviderCatalog: jumpToCatalogProvider,
                         )
-                      : activeSelection.isRoundtableMediaStorage
+                      : activeSelection.isSoftwareUpdate
+                          ? const SoftwareUpdatePanel()
+                          : activeSelection.isRoundtableMediaStorage
                           ? const RoundtableMediaStoragePanel()
                           : buildModelServiceDetailPanel(
                               activeSelection,
@@ -145,6 +152,7 @@ class ModelServicePage extends ConsumerWidget {
                       activeIndex: activeIndex,
                       defaultsSelected: defaultsSelected,
                       mediaStorageSelected: mediaStorageSelected,
+                      updateSelected: updateSelected,
                       mediaStorageCustom: mediaStorageCustom,
                       defaultSetCount: defaultSetCount,
                       onSelect: selectNext,
@@ -166,6 +174,7 @@ class ModelServicePage extends ConsumerWidget {
                       activeIndex: activeIndex,
                       defaultsSelected: defaultsSelected,
                       mediaStorageSelected: mediaStorageSelected,
+                      updateSelected: updateSelected,
                       mediaStorageCustom: mediaStorageCustom,
                       defaultSetCount: defaultSetCount,
                       onSelect: selectNext,
@@ -675,6 +684,7 @@ class _RoundtableModelServiceSidebar extends StatelessWidget {
     required this.activeIndex,
     required this.defaultsSelected,
     required this.mediaStorageSelected,
+    required this.updateSelected,
     required this.mediaStorageCustom,
     required this.defaultSetCount,
     required this.onSelect,
@@ -685,6 +695,7 @@ class _RoundtableModelServiceSidebar extends StatelessWidget {
   final int activeIndex;
   final bool defaultsSelected;
   final bool mediaStorageSelected;
+  final bool updateSelected;
   final bool mediaStorageCustom;
   final int defaultSetCount;
   final ValueChanged<ModelServiceSelection> onSelect;
@@ -834,6 +845,17 @@ class _RoundtableModelServiceSidebar extends StatelessWidget {
             selected: mediaStorageSelected,
             selection: const ModelServiceSelection.roundtableMediaStorage(),
           ),
+          ListenableBuilder(
+            listenable: desktopUpdate,
+            builder: (_, __) => item(
+              key: 'software-update-nav-tile',
+              title: '软件更新',
+              icon: const Icon(CupertinoIcons.arrow_up_circle),
+              status: desktopUpdate.pending ? '新版本' : null,
+              selected: updateSelected,
+              selection: const ModelServiceSelection.softwareUpdate(),
+            ),
+          ),
         ],
       ),
     );
@@ -846,6 +868,7 @@ class _RoundtableCompactNavBar extends StatelessWidget {
     required this.activeIndex,
     required this.defaultsSelected,
     required this.mediaStorageSelected,
+    required this.updateSelected,
     required this.mediaStorageCustom,
     required this.defaultSetCount,
     required this.onSelect,
@@ -855,6 +878,7 @@ class _RoundtableCompactNavBar extends StatelessWidget {
   final int activeIndex;
   final bool defaultsSelected;
   final bool mediaStorageSelected;
+  final bool updateSelected;
   final bool mediaStorageCustom;
   final int defaultSetCount;
   final ValueChanged<ModelServiceSelection> onSelect;
@@ -901,7 +925,7 @@ class _RoundtableCompactNavBar extends StatelessWidget {
           for (final (index, row) in rows.indexed) ...[
             chip(
               selected: !defaultsSelected &&
-                  !mediaStorageSelected &&
+                  !mediaStorageSelected && !updateSelected &&
                   index == activeIndex,
               onTap: () => onSelect(_selectionForProviderRow(row)),
               child: Row(
@@ -919,7 +943,7 @@ class _RoundtableCompactNavBar extends StatelessWidget {
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       color: !defaultsSelected &&
-                              !mediaStorageSelected &&
+                              !mediaStorageSelected && !updateSelected &&
                               index == activeIndex
                           ? accent
                           : scheme.onSurface,
@@ -985,6 +1009,12 @@ class _RoundtableCompactNavBar extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          const SizedBox(width: 8),
+          chip(
+            selected: updateSelected,
+            onTap: () => onSelect(const ModelServiceSelection.softwareUpdate()),
+            child: const Text('软件更新'),
           ),
         ],
       ),

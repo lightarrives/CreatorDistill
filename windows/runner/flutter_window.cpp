@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "update_installer.h"
 
 #include <optional>
 #include <flutter/standard_method_codec.h>
@@ -31,6 +32,18 @@ bool FlutterWindow::OnCreate() {
   local_agent_lifecycle_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "nexwork/local_agent_lifecycle",
       &flutter::StandardMethodCodec::GetInstance());
+  updates_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "CreatorDistill/updates",
+      &flutter::StandardMethodCodec::GetInstance());
+  updates_->SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() != "install") {
+      result->NotImplemented();
+      return;
+    }
+    const bool started = StartCreatorUpdate(call.arguments());
+    result->Success(flutter::EncodableValue(started));
+    if (started) PostQuitMessage(0);
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -46,6 +59,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  updates_.reset();
   local_agent_lifecycle_.reset();
   desktop_network_.reset();
   if (flutter_controller_) {

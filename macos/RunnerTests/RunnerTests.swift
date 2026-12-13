@@ -1,43 +1,20 @@
-import Cocoa
-import FlutterMacOS
 import XCTest
-@testable import 知办AI
+@testable import 博主蒸馏
 
-class RunnerTests: XCTestCase {
-
-  func testExample() {
-    // If you add code to the Runner application, consider adding tests here.
-    // See https://developer.apple.com/documentation/xctest for more information about using XCTest.
+final class RunnerTests: XCTestCase {
+  func testRejectsNonLocalOrMalformedUpdateRequests() {
+    let updater = CreatorUpdater()
+    for url in ["https://example.org/appcast.xml", "http://127.0.0.1/appcast.xml",
+                "http://127.0.0.1:8000/file.dmg", "http://user@127.0.0.1:8000/appcast.xml"] {
+      var result: Bool?
+      updater.install(url) { result = $0 }
+      XCTAssertEqual(result, false)
+    }
   }
 
-  func testRejectedInteractiveCheckPreservesBackgroundDownloadIntent() {
-    let intent = UpdateCheckIntent()
-    intent.beginBackgroundDownload()
-
-    XCTAssertFalse(intent.beginInteractiveCheck(canCheckForUpdates: false))
-    XCTAssertTrue(intent.shouldCapturePendingInstall)
+  func testNoUnattendedSparkleCheck() {
+    XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "SUEnableAutomaticChecks") as? Bool, false)
+    XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "SUAutomaticallyUpdate") as? Bool, false)
+    XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "SUFeedURL"))
   }
-
-  func testFinishingBackgroundCycleReturnsNotificationResponsibility() {
-    let intent = UpdateCheckIntent()
-    intent.beginBackgroundDownload()
-
-    XCTAssertTrue(intent.finishCycle())
-    XCTAssertFalse(intent.shouldCapturePendingInstall)
-    XCTAssertFalse(intent.finishCycle())
-  }
-
-  func testPendingInstallCanBeScheduledAfterMethodResult() {
-    let installer = PendingUpdateInstaller()
-    var installed = false
-    var scheduledInstall: (() -> Void)?
-    installer.prepare { installed = true }
-
-    XCTAssertTrue(installer.scheduleInstall { scheduledInstall = $0 })
-    XCTAssertFalse(installed)
-
-    scheduledInstall?()
-    XCTAssertTrue(installed)
-  }
-
 }

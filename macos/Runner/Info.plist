@@ -53,9 +53,9 @@
 	<key>SUAllowsAutomaticUpdates</key>
 	<true/>
 	<key>SUAutomaticallyUpdate</key>
-	<true/>
+	<false/>
 	<key>SUPublicEDKey</key>
-	<string>LzE3WU+mTsTvLOV5PDWWDWSadWPnbzmy3xYE9KD+DBE=</string>
+	<string>nuOn0W61DR88MPh5sdUEx1wtj13NQt8rdYSPyovhVz0=</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

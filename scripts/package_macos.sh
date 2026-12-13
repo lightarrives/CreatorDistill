@@ -53,7 +53,14 @@ ditto --norsrc "build/macos/Build/Products/Release/博主蒸馏.app" "$app"
 check_app "$app"
 sed 's/$(PRODUCT_BUNDLE_IDENTIFIER)/cn.qkfintech.zhiban.roundtable/g' macos/Runner/Release.entitlements > "$tmp/entitlements.plist"
 sign=(codesign --force --timestamp --options runtime --sign "$DEVELOPER_ID_APPLICATION")
+# Sparkle embeds XPC services and a standalone Autoupdate binary. Preserve
+# their signed entitlements and sign in the SDK's required order.
+team=$(security find-certificate -c "$DEVELOPER_ID_APPLICATION" -p | openssl x509 -noout -subject -nameopt sep_multiline | sed -n 's/^ *OU=//p')
+ACTION=install TARGET_BUILD_DIR="$tmp/image" WRAPPER_NAME="博主蒸馏.app" \
+  EXPANDED_CODE_SIGN_IDENTITY="$DEVELOPER_ID_APPLICATION" DEVELOPMENT_TEAM="$team" \
+  bash macos/SparkleSigning/sign_nested_code.sh
 while IFS= read -r -d '' nested; do
+  [[ "$nested" == */Sparkle.framework || "$nested" == */Sparkle.framework/* ]] && continue
   "${sign[@]}" "$nested"
 done < <(find "$app/Contents" -depth \( -type f -name '*.dylib' -o -type d \( -name '*.framework' -o -name '*.app' -o -name '*.xpc' -o -name '*.appex' \) \) -print0)
 "${sign[@]}" --entitlements "$tmp/entitlements.plist" "$app"

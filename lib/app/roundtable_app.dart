@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart';
+import '../updates/desktop_update.dart';
+import '../updates/update_widgets.dart';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -57,7 +60,14 @@ class _RoundtableAppState extends State<RoundtableApp> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    if(kReleaseMode) desktopUpdate.start();
+  }
+
+  @override
   void dispose() {
+    if(kReleaseMode) desktopUpdate.dispose();
     _router.dispose();
     super.dispose();
   }
@@ -76,7 +86,14 @@ class _RoundtableAppState extends State<RoundtableApp> {
       builder: (context, child) => botToastBuilder(
         context,
         AppTheme.cupertinoThemeBuilder(
-            context, child ?? const SizedBox.shrink()),
+            context, ListenableBuilder(
+              listenable: _router.routeInformationProvider,
+              child: child,
+              builder: (context, content) => UpdateLayer(
+                home: _router.routeInformationProvider.value.uri.path == RoutePaths.roundtable,
+                child: content ?? const SizedBox.shrink(),
+              ),
+            )),
       ),
     );
   }

@@ -100,14 +100,18 @@ flutter build windows --release
 
 </details>
 
+## 在线升级
+
+v1.0.0 需要先从[官网](https://lightarrives.com/creator-distill)下载安装一次新版。从 v1.0.1 起，正式版会在启动和使用期间检查更新。打开「配置 → 通用设置 → 软件更新」可手动检查，或关闭自动下载。下载完成后可选「稍后」或「重启并更新」。同步、转写和生成任务进行时，应用会等任务结束再提醒，请先保存手头的工作。
+
 ## 桌面发布与官网下载
 
 在 Codex 中用 `$desktop-release`，项目参数是 `CreatorDistill`。发布仓库为 `lightarrives/CreatorDistill`。先核对版本和构建号。普通编译不触发发布。
 
 1. **macOS** 在 APFS 工作目录中配置本机签名身份 `DEVELOPER_ID_APPLICATION` 和公证钥匙串配置名 `NOTARY_PROFILE`。运行 `bash scripts/package_macos.sh arm64` 或 `bash scripts/package_macos.sh x64`。脚本构建、签名、公证、挂载验收，默认输出到 `artifacts/`。加 `--plan` 只查看版本与文件名。**Windows** 见 [Windows 打包](windows/packaging/README.md)。
-2. 使用 `vX.Y.Z` 标签在 GitHub 创建 Release，上传本次验收通过的包和 SHA-256 校验文件。对应文件名为 `CreatorDistill_X.Y.Z_macos_arm64.dmg`、`CreatorDistill_X.Y.Z_macos_x64.dmg`、`CreatorDistill_X.Y.Z_windows_x64.exe`。允许单独发一个平台。项目暂未启用客户端自动升级，不发布旧的知办 appcast。
+2. 使用 `vX.Y.Z` 标签在 GitHub 创建 Release，上传本次验收通过的包和 SHA-256 校验文件。对应文件名为 `CreatorDistill_X.Y.Z_macos_arm64.dmg`、`CreatorDistill_X.Y.Z_macos_x64.dmg`、`CreatorDistill_X.Y.Z_windows_x64.exe`。允许单独发一个平台。每次升级同时递增版本号和构建号。公证、嵌票及校验全部完成后，在安装了本项目 Sparkle Pod 的签名机运行 `python3 scripts/sign_update.py arm64 artifacts`，按实际产物分别替换参数为 `arm64`、`x64` 或 `windows` 和对应输出目录。脚本只使用钥匙串里的 CreatorDistill 账号，校验内置公钥并签署最终文件与版本摘要。将对应的 `appcast-macos-arm64.xml`、`appcast-macos-x64.xml` 或 `appcast-windows-x64.xml` 随包上传，签名后不要改动安装包。
 3. 发布后检查 [同步到 R2](.github/workflows/sync-desktop-releases.yml)。工作流会在正式发布、编辑、手动触发及每半小时补查时按平台选取最新稳定版，写入私有桶的 `creator-distill/desktop/`。只有包验证通过才更新对应平台的清单。
-4. 在已配置 OSS 凭据的 Mac 上从项目根目录运行下面的命令。默认只读，发布时按实际架构添加 `--target`。脚本将安装包和渠道清单同步到国内 CDN 的独立目录。官网 AI 应用页按已有安装包显示下载入口，GitHub 作为后备。
+4. 在已配置 OSS 凭据的 Mac 上从项目根目录运行下面的命令。默认只读，发布时按实际架构添加 `--target`。脚本将安装包、签名升级清单和渠道清单同步到国内 CDN 的独立目录。官网 AI 应用页按已有安装包显示下载入口，GitHub 作为后备。
 
 ```sh
 mirror="$HOME/.codex/skills/desktop-release/scripts/desktop.sh"

@@ -24,6 +24,7 @@ typedef RoundtableModel = ({
 });
 
 class RoundtableChatSession {
+  int pendingReplies = 0;
   String? active;
   final drafts = <String?, String>{};
   final expertsChanged = ValueNotifier(0);
@@ -348,6 +349,8 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
     final token = CancelToken();
     final chatId = _chatId;
     String? savedChatId;
+    final session = widget.session;
+    if (session != null) session.pendingReplies++;
     _drafts[chatId] = draft;
     setState(() {
       _running = token;
@@ -490,6 +493,7 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
         });
       }
     } finally {
+      if (session != null) session.pendingReplies--;
       if (mounted) {
         setState(() {
           _running = null;
