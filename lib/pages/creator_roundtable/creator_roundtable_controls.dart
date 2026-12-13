@@ -76,7 +76,9 @@ class RoundtableCitationExcerpt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const color = Color(0xFF007287);
+    final color = Theme.of(context).brightness == Brightness.dark
+        ? Theme.of(context).colorScheme.primary
+        : const Color(0xFF007287);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -111,6 +113,7 @@ class RoundtableExpertControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     const avatarSize = 20.0;
     return TextButton(
       onPressed: onPressed,
@@ -119,6 +122,10 @@ class RoundtableExpertControl extends StatelessWidget {
           Size(0, roundtableControlHeight),
         ),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (dark) {
+            return scheme.primary.withValues(
+                alpha: states.contains(WidgetState.hovered) ? .2 : .09);
+          }
           if (states.contains(WidgetState.disabled)) {
             return const Color(0xFFF1F5F8);
           }
@@ -128,16 +135,20 @@ class RoundtableExpertControl extends StatelessWidget {
           }
           return const Color(0xFFEEF7F9);
         }),
-        foregroundColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.disabled)
+        foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
                 ? scheme.onSurface.withValues(alpha: .38)
-                : const Color(0xFF193A46)),
+                : dark
+                    ? scheme.primary
+                    : const Color(0xFF193A46)),
         side: WidgetStateProperty.resolveWith((states) => BorderSide(
-              color: states.contains(WidgetState.disabled)
-                  ? const Color(0xFFE2EAF0)
-                  : states.contains(WidgetState.hovered)
-                      ? const Color(0xFFBFE0E9)
-                      : const Color(0xFFD7EAEF),
+              color: dark
+                  ? scheme.primary.withValues(alpha: .28)
+                  : states.contains(WidgetState.disabled)
+                      ? const Color(0xFFE2EAF0)
+                      : states.contains(WidgetState.hovered)
+                          ? const Color(0xFFBFE0E9)
+                          : const Color(0xFFD7EAEF),
             )),
         padding: const WidgetStatePropertyAll(
           EdgeInsets.symmetric(horizontal: 10),

@@ -34,10 +34,9 @@ class _RoundtableAppState extends State<RoundtableApp> {
                   ),
                 const Expanded(
                   child: SafeArea(
-                    minimum: EdgeInsets.fromLTRB(20, 0, 20, 16),
+                    minimum: EdgeInsets.zero,
                     child: CreatorRoundtablePage(
                       compactHeader: true,
-                      initialCreatorListExpanded: true,
                     ),
                   ),
                 ),
@@ -49,9 +48,7 @@ class _RoundtableAppState extends State<RoundtableApp> {
           GoRoute(
             path: RoutePaths.modelService.substring(1),
             pageBuilder: (context, state) => const NoTransitionPage(
-              child: _RoundtableWorkspaceFrame(
-                child: ModelServicePage(roundtableOnly: true),
-              ),
+              child: ModelServicePage(roundtableOnly: true),
             ),
           ),
         ],
@@ -71,9 +68,7 @@ class _RoundtableAppState extends State<RoundtableApp> {
     return MaterialApp.router(
       title: '博主蒸馏',
       debugShowCheckedModeBanner: false,
-      theme: applyRoundtableTheme(AppTheme.light()),
-      darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.light,
+      theme: applyRoundtableTheme(AppTheme.dark()),
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -85,19 +80,4 @@ class _RoundtableAppState extends State<RoundtableApp> {
       ),
     );
   }
-}
-
-class _RoundtableWorkspaceFrame extends StatelessWidget {
-  const _RoundtableWorkspaceFrame({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        body: SafeArea(
-          minimum: EdgeInsets.only(top: PlatformUtils.isMacOS ? 32 : 0),
-          child: child,
-        ),
-      );
 }

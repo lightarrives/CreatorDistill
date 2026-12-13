@@ -608,14 +608,14 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: canSend
-                        ? RoundtablePalette.ink
-                        : const Color(0xFFCBD5E1),
+                        ? RoundtablePalette.accent
+                        : RoundtablePalette.line,
                   ),
                   child: Icon(
                     Icons.send_rounded,
                     size: 14,
                     color: canSend
-                        ? Colors.white
+                        ? RoundtablePalette.canvas
                         : Colors.white.withValues(alpha: .8),
                   ),
                 ),
@@ -740,7 +740,7 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
                 ],
               ),
             ),
-            const Divider(height: 1, color: Color(0xFFEDF2F6)),
+            const Divider(height: 1, color: Color(0xFF414147)),
             Expanded(
               child: _messageHistory(),
             ),
@@ -749,7 +749,7 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
                 padding: const EdgeInsets.all(8),
                 child: Text(_error!, style: TextStyle(color: scheme.error)),
               ),
-            if (!_expanded) const Divider(height: 1, color: Color(0xFFEDF2F6)),
+            if (!_expanded) const Divider(height: 1, color: Color(0xFF414147)),
             buildComposerBar(),
           ],
         ),
@@ -823,7 +823,7 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
               if (historyVisible) ...[
                 SizedBox(width: 248, child: _historyRail(enabled)),
                 const VerticalDivider(
-                    width: 1, thickness: 1, color: Color(0xFFE7EFF4)),
+                    width: 1, thickness: 1, color: Color(0xFF414147)),
               ],
               Expanded(child: conversationPane),
             ],
@@ -885,7 +885,7 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
                     fontSize: 13, color: RoundtablePalette.muted),
                 isDense: true,
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: RoundtablePalette.inputFill,
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 enabledBorder: OutlineInputBorder(
@@ -955,7 +955,7 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
                                       left: 10, right: 4),
                                   horizontalTitleGap: 6,
                                   minVerticalPadding: 8,
-                                  hoverColor: const Color(0xFFEEF6F9),
+                                  hoverColor: const Color(0xFF34343A),
                                   titleAlignment: ListTileTitleAlignment.center,
                                   selected: isCurrent,
                                   title: Column(
@@ -1013,6 +1013,7 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
   Widget _expertPicker(bool enabled) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final readyIds = _experts.map((expert) => expert['id']).toSet();
     final hover = WidgetStateProperty.resolveWith<Color?>((states) {
       if (states.contains(WidgetState.pressed)) {
         return scheme.onSurface.withValues(alpha: .12);
@@ -1050,7 +1051,9 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
           children: [
             UiSheetHeader(
               showCloseTooltip: false,
-              title: '选择专家',
+              title: Theme.of(context).brightness == Brightness.dark
+                  ? '谁来回答？'
+                  : '选择专家',
               onClose: widget.expertsOnly ? () => Navigator.pop(context) : null,
               trailing: Padding(
                 padding: const EdgeInsets.only(top: 2),
@@ -1098,11 +1101,26 @@ class _CreatorRoundtableChatState extends State<CreatorRoundtableChat> {
                   children: [
                     for (final expert in _experts)
                       _expertPickerRow(expert, enabled),
+                    if (theme.brightness == Brightness.dark)
+                      for (final creator in widget.creators)
+                        if (!readyIds.contains(creator['id']))
+                          ListTile(
+                            enabled: false,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 8),
+                            leading: widget.avatarBuilder?.call(creator, 26),
+                            title: Text('${creator["name"]}',
+                                maxLines: 1, overflow: TextOverflow.ellipsis),
+                            trailing: const Text('暂不可问'),
+                          ),
                   ],
                 ),
               ),
             const SizedBox(height: 4),
-            Text('修改只影响下一条消息。',
+            Text(
+                Theme.of(context).brightness == Brightness.dark
+                    ? '只影响下一条提问。未入席的博主也可以回答。'
+                    : '修改只影响下一条消息。',
                 style: theme.textTheme.labelSmall
                     ?.copyWith(color: scheme.onSurfaceVariant)),
           ],

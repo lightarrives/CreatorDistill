@@ -33,6 +33,26 @@ class LocalModelClient {
     required String system,
     required List<Map<String, String>> messages,
     required CancelToken cancelToken,
+  }) async =>
+      completeWithFrames(
+          provider: provider,
+          protocol: protocol,
+          model: model,
+          apiKey: apiKey,
+          system: system,
+          messages: messages,
+          cancelToken: cancelToken,
+          frames: const []);
+
+  Future<String> completeWithFrames({
+    required List<String> frames,
+    required AiProviderConfig provider,
+    required AiEndpointType protocol,
+    required String model,
+    required String apiKey,
+    required String system,
+    required List<Map<String, String>> messages,
+    required CancelToken cancelToken,
   }) async {
     if (apiKey.trim().isEmpty) {
       throw const LocalModelException('请先在模型服务中填写 API Key');
@@ -52,6 +72,34 @@ class LocalModelClient {
     final headers = <String, dynamic>{...provider.customHeaders};
     late String url;
     late Map<String, dynamic> body;
+    final multimodal = frames.isNotEmpty;
+    final input = <Map<String, Object?>>[
+      for (final m in messages)
+        if (!multimodal || m != messages.last)
+          m
+        else
+          {
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': m['content']},
+              for (final frame in frames)
+                if (protocol == AiEndpointType.anthropicMessages)
+                  {
+                    'type': 'image',
+                    'source': {
+                      'type': 'base64',
+                      'media_type': 'image/jpeg',
+                      'data': frame
+                    }
+                  }
+                else
+                  {
+                    'type': 'image_url',
+                    'image_url': {'url': 'data:image/jpeg;base64,$frame'}
+                  }
+            ]
+          }
+    ];
     switch (protocol) {
       case AiEndpointType.openaiCompatible:
         final apiBase = Uri.parse(base).path.isEmpty ? '$base/v1' : base;
@@ -61,7 +109,7 @@ class LocalModelClient {
           'model': model,
           'messages': [
             {'role': 'system', 'content': system},
-            ...messages
+            ...input
           ],
           'stream': false
         };
@@ -73,7 +121,7 @@ class LocalModelClient {
           'model': model,
           'system': system,
           'max_tokens': 4096,
-          'messages': messages
+          'messages': input
         };
       case AiEndpointType.googleGenerativeAi:
         url =
@@ -90,7 +138,12 @@ class LocalModelClient {
               {
                 'role': m['role'] == 'assistant' ? 'model' : 'user',
                 'parts': [
-                  {'text': m['content']}
+                  {'text': m['content']},
+                  if (m == messages.last)
+                    for (final frame in frames)
+                      {
+                        'inlineData': {'mimeType': 'image/jpeg', 'data': frame}
+                      }
                 ],
               }
           ],

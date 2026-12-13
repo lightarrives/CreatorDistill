@@ -19,6 +19,7 @@ enum CreatorAssetKind {
 
   const CreatorAssetKind(this.label, this.extension, this.sections);
   final String label, extension;
+  String get displayName => this == CreatorAssetKind.skill ? '技能包' : label;
   final List<String> sections;
 }
 
@@ -219,12 +220,11 @@ String _assetKindWritingGuide(CreatorAssetKind kind) => switch (kind) {
             '- 「正文」：全书核心，信息要全且讲透。先把全部视频内容按领域/主题归类，用「## 大类主题名」独占一行划分大类；每个大类下再用「【具体知识点或专题】」独占一行划分小节；每小节讲清背景原理、具体做法、关键细节与避坑点，不要写成干巴巴的提纲。\n'
             '- 「案例」：完整还原视频中的真实案例、实操演示或对比片段，每个案例用「【案例名】」独占一行开头，按「背景 → 做法 → 结果与启发」写清细节。\n'
             '- 「实操清单」：按从 0 到 1 的执行顺序，逐行写出可直接照做的具体动作。',
-      CreatorAssetKind.web =>
-        '当前目标产物是「交互式知识作战网页」，方便学习者检索、分组折叠、一键复制实操提示词与边学边做笔记：\n'
-            '- 「概览」：用 2 到 3 段通俗精炼的自然段概括全局知识框架、核心原则与适用场景；可用「## 大类主题」分组，也可用「Q: 问题 | A: 解答」（或「问：... | 答：...」）提供自测问答卡片。\n'
-            '- 「里程碑」：按学习与落地先后拆出完整阶段路线图，每行严格采用「阶段名：该阶段要掌握的完整要点与具体做法」格式；可用「## 大类」或「【专题】」分组，可复用的实操语句可用「提示词：...」「命令：...」或「话术：...」独占一行以生成一键复制卡片。\n'
-            '- 「指标」：提炼博主强调的衡量标准、判断依据、工具选型对比或避坑红线，每行严格采用「标准名：具体判断依据与注意事项」格式；多维度对比可用「维度 | 方案A | 方案B」竖线分隔行生成对比表，易错问答可用「问：... | 答：...」。\n'
-            '- 「检查清单」：每行只写一项简短明确、可独立勾选核对的具体执行动作（网页端支持勾选进度保存与行内学习笔记）。',
+      CreatorAssetKind.web => '当前目标产物是「交互式知识作战网页」，方便学习者检索、分组折叠、一键复制实操提示词与边学边做笔记：\n'
+          '- 「概览」：用 2 到 3 段通俗精炼的自然段概括全局知识框架、核心原则与适用场景；可用「## 大类主题」分组，也可用「Q: 问题 | A: 解答」（或「问：... | 答：...」）提供自测问答卡片。\n'
+          '- 「里程碑」：按学习与落地先后拆出完整阶段路线图，每行严格采用「阶段名：该阶段要掌握的完整要点与具体做法」格式；可用「## 大类」或「【专题】」分组，可复用的实操语句可用「提示词：...」「命令：...」或「话术：...」独占一行以生成一键复制卡片。\n'
+          '- 「指标」：提炼博主强调的衡量标准、判断依据、工具选型对比或避坑红线，每行严格采用「标准名：具体判断依据与注意事项」格式；多维度对比可用「维度 | 方案A | 方案B」竖线分隔行生成对比表，易错问答可用「问：... | 答：...」。\n'
+          '- 「检查清单」：每行只写一项简短明确、可独立勾选核对的具体执行动作（网页端支持勾选进度保存与行内学习笔记）。',
       CreatorAssetKind.skill =>
         '当前目标产物是「多文件 Agent Skill 技能包（SKILL.md + 参考资料 + 输出模板）」，把博主的可复用方法沉淀为清晰、完整、可直接交给 AI 执行的操作规范：\n'
             '- 「使用时机」：明确界定什么任务场景下启用本技能（便于意图路由识别）、不适用哪些场景，以及动手前应向用户澄清的关键问题。\n'
@@ -388,6 +388,7 @@ Future<CreatorAssetDraft> _buildCreatorAssetCandidate({
   final candidates = <({
     int index,
     int score,
+    String? topic,
     Map<String, dynamic> method,
     Map<String, Map<String, dynamic>> references,
   })>[];
@@ -398,8 +399,10 @@ Future<CreatorAssetDraft> _buildCreatorAssetCandidate({
         source['id'] as String: source,
     };
     final knowledge = jsonDecode(expert['content'] as String) as Map;
-    for (final method
-        in (knowledge['methods'] as List).whereType<Map<String, dynamic>>()) {
+    final topics = expert['asset_topics'] as List<String>?;
+    for (final (index, method) in (knowledge['methods'] as List)
+        .whereType<Map<String, dynamic>>()
+        .indexed) {
       final refs = (method['steps'] as List)
           .whereType<Map>()
           .expand((step) => (step['evidence_ids'] as List).cast<String>())
@@ -419,6 +422,7 @@ Future<CreatorAssetDraft> _buildCreatorAssetCandidate({
           .join(' ');
       candidates.add((
         index: candidates.length,
+        topic: topics?[index],
         score: 2 * query.score(labels) + query.score(evidence),
         method: method,
         references: references,
@@ -429,18 +433,32 @@ Future<CreatorAssetDraft> _buildCreatorAssetCandidate({
     final score = second.score.compareTo(first.score);
     return score == 0 ? first.index.compareTo(second.index) : score;
   });
+  // Share the prompt budget across explicitly selected topics. Retain
+  // the relevance order within each topic and for unrestricted generation.
+  final topicRanks = <String?, int>{};
+  final rounds = <List<int>>[];
+  for (final (i, c) in candidates.indexed) {
+    final rank = topicRanks[c.topic] ?? 0;
+    if (rank == rounds.length) rounds.add([]);
+    rounds[rank].add(i);
+    topicRanks[c.topic] = rank + 1;
+  }
+  final mixed = topicRanks.length > 1;
   var size = 0;
-  for (final candidate in candidates) {
+  for (final index in rounds.expand((round) => round)) {
+    final candidate = candidates[index];
     final added = {
       for (final entry in candidate.references.entries)
         if (!sources.containsKey(entry.key)) entry.key: entry.value,
     };
-    final length =
-        jsonEncode(candidate.method).length + jsonEncode(added).length;
+    final method = mixed
+        ? {...candidate.method, 'selected_topic': candidate.topic}
+        : candidate.method;
+    final length = jsonEncode(method).length + jsonEncode(added).length;
     if (size + length > 60000) continue;
     size += length;
     sources.addAll(added);
-    methods.add(candidate.method);
+    methods.add(method);
   }
   if (methods.isEmpty) {
     throw const CreatorWorkflowException('所选博主暂无可用的蒸馏内容，请先完成蒸馏。');
@@ -466,7 +484,8 @@ Future<CreatorAssetDraft> _buildCreatorAssetCandidate({
     throw const CreatorAssetInsufficientEvidenceException();
   }
   onLog?.call('内容已生成，正在检查结构与出处…');
-  final validated = _validateCreatorAssetDraft(kind, answer['sections'], sources);
+  final validated =
+      _validateCreatorAssetDraft(kind, answer['sections'], sources);
   onLog?.call(
     '内容检查通过（共 ${validated.sections.length} 个部分，关联 ${validated.sources.length} 条作品内容）',
   );
@@ -780,7 +799,8 @@ Future<Uint8List> renderCreatorAsset(
                     ),
                     pw.Text(
                       '博主圆桌',
-                      style: const pw.TextStyle(fontSize: 9, color: accentColor),
+                      style:
+                          const pw.TextStyle(fontSize: 9, color: accentColor),
                     ),
                   ],
                 ),
@@ -1036,8 +1056,8 @@ Uint8List _renderCreatorSkillBundle(
   ].join('\n\n');
 
   final caseSections = draft.sections
-      .where((s) =>
-          s.heading == '示例' || s.heading == '分支' || s.heading == '停止条件')
+      .where(
+          (s) => s.heading == '示例' || s.heading == '分支' || s.heading == '停止条件')
       .toList();
   final casesMd = [
     '# $cleanTitle — 案例与边界参考',
@@ -1101,7 +1121,8 @@ Uint8List _renderCreatorWeb(
       RegExp(r'^(提示词|Prompt|命令|话术)\s*[：:]\s*(.+)$', caseSensitive: false);
   final topicMajorPattern = RegExp(r'^##\s+(.+?)\s*$');
   final topicBracketPattern = RegExp(r'^【([^】]+)】\s*$');
-  final tableSepPattern = RegExp(r'^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)*\s*\|?$');
+  final tableSepPattern =
+      RegExp(r'^\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)*\s*\|?$');
 
   ({String? label, String body}) splitLine(String raw) {
     final cleaned = raw.replaceFirst(marker, '').trim();
@@ -1164,7 +1185,8 @@ Uint8List _renderCreatorWeb(
         '</table></div>';
   }
 
-  String renderRichChunk(String heading, List<String> lines, {int stepOffset = 0}) {
+  String renderRichChunk(String heading, List<String> lines,
+      {int stepOffset = 0}) {
     if (lines.isEmpty) return '';
     final out = StringBuffer();
     var stepIndex = stepOffset;
@@ -1183,7 +1205,8 @@ Uint8List _renderCreatorWeb(
       for (final raw in buffer) {
         stepIndex += 1;
         final (:label, :body) = splitLine(raw);
-        out.write('<li class="step" data-search-item><span class="step-num">$stepIndex</span>'
+        out.write(
+            '<li class="step" data-search-item><span class="step-num">$stepIndex</span>'
             '<div class="step-body">'
             '${label == null ? '' : '<h3>${safe(label)}</h3>'}'
             '<p>${safe(body)}</p></div></li>');

@@ -40,6 +40,7 @@ import 'package:creator_roundtable/pages/model_service/models/ai_provider_config
 import 'package:creator_roundtable/pages/model_service/providers/model_service_providers.dart';
 import 'package:creator_roundtable/pages/model_service/services/model_catalog_loader.dart';
 import 'package:creator_roundtable/pages/model_service/services/model_service_store.dart';
+import 'package:creator_roundtable/pages/model_service/widgets/bee_account.dart';
 import 'package:zhiban_ui/widgets/ui_select.dart';
 
 class _RoundtableStore extends Fake implements LocalWorkspaceStore {
@@ -75,9 +76,13 @@ class _RoundtableStore extends Fake implements LocalWorkspaceStore {
 
   @override
   Future<List<LocalRow>> creatorAssets() async => assets;
+  @override
+  Future<List<LocalRow>> resumableAssetHeaders() async => [];
 
   @override
-  Future<LocalRow?> lastResumableCreatorAssetJob(String kind) async => null;
+  Future<LocalRow?> lastResumableCreatorAssetJob(String kind,
+          {String? id}) async =>
+      null;
 
   @override
   Future<LocalRow?> latestCreatorExpert(String creatorId) async => null;
@@ -384,8 +389,8 @@ class _WaitingCaptionAdapter implements HttpClientAdapter {
   bool requestedSecond = false;
 
   @override
-  Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? requestStream,
-      Future<void>? cancelFuture) async {
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     if (options.uri.path == '/second') {
       requestedSecond = true;
       return secondRequest.future;
@@ -399,21 +404,32 @@ class _WaitingCaptionAdapter implements HttpClientAdapter {
 }
 
 class _TranscriptSyncStore extends _RunningSyncStore {
-  _TranscriptSyncStore() : super([
-    for (var i = 1; i <= 2; i++) {
-      'id': 'work-$i', 'source_work_id': '10000000000$i', 'source_version': 1,
-      'title': '视频 $i', 'transcript': '', 'metadata': '{}', 'channel': 'douyin',
-    },
-  ]);
+  _TranscriptSyncStore()
+      : super([
+          for (var i = 1; i <= 2; i++)
+            {
+              'id': 'work-$i',
+              'source_work_id': '10000000000$i',
+              'source_version': 1,
+              'title': '视频 $i',
+              'transcript': '',
+              'metadata': '{}',
+              'channel': 'douyin',
+            },
+        ]);
 
   @override
   Future<List<LocalRow>> creatorWorks(String creatorId) async =>
       List<LocalRow>.of(works!);
 
   @override
-  Future<void> saveCreatorTranscript({required String workId, required int sourceVersion,
-      required String transcript, required List<Map<String, Object>> cues,
-      String source = 'local_subtitle', String? archivedMedia}) async {
+  Future<void> saveCreatorTranscript(
+      {required String workId,
+      required int sourceVersion,
+      required String transcript,
+      required List<Map<String, Object>> cues,
+      String source = 'local_subtitle',
+      String? archivedMedia}) async {
     final rows = works!;
     final index = rows.indexWhere((row) => row['id'] == workId);
     rows[index] = {...rows[index], 'transcript': transcript};
@@ -444,6 +460,64 @@ class _PendingSyncStore extends _RoundtableStore {
       };
 }
 
+class _ReviewStore extends _ProfileImportStore {
+  @override
+  Future<void> saveCreatorTranscript({
+    required String workId,
+    required int sourceVersion,
+    required String transcript,
+    required List<Map<String, Object>> cues,
+    String source = 'local_subtitle',
+    String? archivedMedia,
+  }) async {
+    final row = works!.single;
+    expect(row['id'], workId);
+    expect(row['source_version'], sourceVersion);
+    row['transcript'] = transcript;
+    row['source_version'] = sourceVersion + 1;
+    row['metadata'] = jsonEncode({'transcript_source': source, 'transcript_cues': cues});
+  }
+}
+
+class _AssetActionStore extends _RoundtableStore {
+  @override
+  Future<LocalRow?> latestCreatorExpert(String creatorId) async => {
+    'id': creatorId, 'version': 1,
+    'content': '{"methods":[{"id":"1","problem":"样本方法"}]}',
+    'evidence': '[]',
+  };
+
+  @override
+  Future<List<LocalRow>> resumableAssetHeaders() async => [
+        {
+          ...(await lastResumableCreatorAssetJob('web'))!,
+          'kind': 'asset-web',
+          'status': 'interrupted'
+        }
+      ];
+  _AssetActionStore()
+      : super([], [], [
+          {
+            'kind': 'ebook',
+            'title': '已完成的电子书',
+            'created': 2000,
+            'source_snapshot': '[{"expert_id":"other"}]'
+          },
+        ]);
+
+  @override
+  Future<LocalRow?> lastResumableCreatorAssetJob(String kind,
+          {String? id}) async =>
+      kind == 'skill'
+          ? null
+          : {
+              'id': 'pending-$kind',
+              'updated': 1000,
+              'source_snapshot': '[{"expert_id":"other"}]',
+              'request_payload': '{"title":"未完成的网页"}',
+            };
+}
+
 class _AssetResumeStore extends _RoundtableStore {
   _AssetResumeStore() : super([], [], []);
 
@@ -452,7 +526,9 @@ class _AssetResumeStore extends _RoundtableStore {
   String? publishedFile, failure;
 
   @override
-  Future<LocalRow?> lastResumableCreatorAssetJob(String kind) async => {
+  Future<LocalRow?> lastResumableCreatorAssetJob(String kind,
+          {String? id}) async =>
+      {
         'id': 'asset-original',
         'stage': draft != null
             ? 'render'
@@ -630,6 +706,9 @@ class _ImportStore extends _RoundtableStore {
 
 class _ProfileImportStore extends _ImportStore {
   _ProfileImportStore({this.pendingSyncJob});
+  @override
+  Future<List<LocalRow>> creatorSyncHistory(String id) async => [];
+
   final LocalRow? pendingSyncJob;
   final checkpoints = <Map<String, Object?>>[];
   String? adoptedSyncJob;
@@ -657,6 +736,25 @@ class _ProfileImportStore extends _ImportStore {
     checkpoints.add(checkpoint);
     return super.saveCreatorImportPage(jobId, author, works, checkpoint);
   }
+}
+
+class _UpdateAdapter extends DouyinCreatorService {
+  @override
+  Future<Map<String, dynamic>> readAuthorPage({
+    required String cookie,
+    required String authorId,
+    required int cursor,
+    int count = 20,
+    required void Function(String) onStatus,
+  }) async =>
+      {
+        'author': {'id': authorId, 'name': '更新测试'},
+        'posts': [
+          for (final n in [2, 1])
+            {'id': '10000000000$n', 'title': '新增作品$n', 'published_at': n * 10},
+        ],
+        'next_cursor': null,
+      };
 }
 
 class _ProfileImportAdapter extends DouyinCreatorService {
@@ -719,7 +817,7 @@ class _PausedImportStore extends _ImportStore {
   }
 }
 
-class _WaitingArchiveAdapter extends DouyinCreatorService {
+class _WaitingArchiveAdapter extends _UpdateAdapter {
   final requested = Completer<String>();
   final detail = Completer<Map<String, dynamic>>();
 
@@ -883,6 +981,9 @@ Future<void> _openCreatorPanel(WidgetTester tester) async {
   }
 }
 
+Finder _iconAction(String name) => find.byWidgetPredicate(
+    (widget) => widget is UiIconButton && widget.tooltip == name);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final cache = Directory.systemTemp.createTempSync('roundtable-image-cache-');
@@ -920,6 +1021,7 @@ void main() {
       Future<Directory> Function()? mediaDirectory,
       List<LocalRow>? works,
       List<LocalRow> assets = const [],
+      String? beeBalance,
       double sidebarWidth = 0,
       bool standalone = false}) async {
     await tester.binding.setSurfaceSize(size);
@@ -929,6 +1031,8 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         localWorkspaceProvider.overrideWith((ref) async => controller),
+        if (beeBalance != null)
+          beeBalanceProvider.overrideWith((_) async => beeBalance),
         if (configureModels)
           modelProvidersProvider.overrideWith(_RoundtableModels.new),
         if (configureModels)
@@ -971,44 +1075,590 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('独立圆桌标题和首个标签与场景左边缘对齐，右栏贴边', (tester) async {
-    const size = Size(1080, 800);
-    await open(tester, size, standalone: true, creators: [
-      {'id': 'a', 'name': '测试博主', 'work_count': 1},
-    ]);
-    final brand = find.byKey(const ValueKey('roundtable-brand'));
-    final title = find.text('博主蒸馏');
-    final firstTab = find.text('博主圆桌');
-    final scene = find.byKey(const ValueKey('roundtable-scene'));
-    final sceneLeft = tester.getTopLeft(scene).dx;
-    expect(sceneLeft, closeTo(21, 1.5));
-    expect(tester.getTopLeft(brand).dx, closeTo(20, 1));
-    expect(tester.getTopLeft(title).dx, greaterThan(tester.getTopLeft(brand).dx));
-    expect(tester.getTopLeft(firstTab).dx, greaterThanOrEqualTo(20));
-    expect(tester.getRect(_creatorPanel).right, closeTo(size.width - 20, 1));
-    final creatorRow = find.widgetWithText(ListTile, '测试博主');
-    expect(tester.getSize(creatorRow).height, inInclusiveRange(50, 62));
-    final addLabel = find.text('+ 添加博主');
-    final addButton = find.widgetWithText(FilledButton, '+ 添加博主');
-    expect(
-        tester.getCenter(find.text('配置渠道')).dy, tester.getCenter(addLabel).dy);
-    final channelButton = find.ancestor(
-      of: find.text('配置渠道'),
-      matching: find.byWidgetPredicate((widget) => widget is OutlinedButton),
-    );
-    final channelStyle = tester.widget<OutlinedButton>(channelButton).style!;
-    expect(channelStyle.backgroundColor!.resolve({}), Colors.white);
-    expect(tester.widget<FilledButton>(addButton).style!.shape!.resolve({}),
-        channelStyle.shape!.resolve({}));
-
-    await tester.tap(find.byTooltip('收起博主列表'));
+  testWidgets('顶栏余额与充值分开，点击充值直接前往蜂桥，窄窗不遮挡导航', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final launches = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch') launches.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await open(tester, const Size(1080, 800),
+        standalone: true, beeBalance: r'$50.50');
+    expect(find.text('余额'), findsOneWidget);
+    expect(find.byIcon(Icons.north_east_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.account_balance_wallet_outlined), findsNothing);
+    await tester.tap(find.text('充值'));
     await tester.pumpAndSettle();
-    final rail = find.byKey(const ValueKey('roundtable-compact-creators'));
-    expect(tester.getRect(rail).right, closeTo(size.width - 20, 1));
-    expect(tester.getTopLeft(scene).dx, sceneLeft);
+    expect(launches, ['https://beeaicloud.com/c-wallet']);
+    expect(find.text('刷新余额'), findsNothing);
+    for (final width in [1080.0, 965.0, 900.0, 840.0]) {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      await tester.pumpAndSettle();
+      final amount = tester.getRect(find.text(r'$50.50'));
+      expect(tester.getRect(find.text('视频解析')).right, lessThan(amount.left));
+      expect(amount.right, lessThan(tester.getRect(find.text('充值')).left));
+      expect(tester.getCenter(find.text('知识资产')).dx, closeTo(width / 2, 2));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('独立版顶栏居中，博主抽屉不挤压圆桌，视频解析独立于博主', (tester) async {
+    const size = Size(1080, 800);
+    await open(tester, size,
+        standalone: true,
+        creators: [
+          {'id': 'a', 'name': '测试博主', 'work_count': 1}
+        ],
+        mediaDirectory: () async => cache,
+        douyinSession: '');
+    final scene = find.byKey(const ValueKey('roundtable-scene'));
+    final original = tester.getRect(scene);
+    expect(original.left, 0);
+    expect(original.width, size.width);
+    expect(find.text('博主蒸馏'), findsOneWidget);
+    expect(tester.getCenter(find.text('知识资产')).dx, closeTo(size.width / 2, 2));
+    expect(_creatorPanel, findsNothing);
+    await _openCreatorPanel(tester);
+    expect(tester.getRect(scene), original);
+    expect(find.text('平台授权'), findsOneWidget);
+    expect(find.text('点击博主查看作品和知识资产'), findsNothing);
+    expect(find.text('检查更新'), findsNothing);
+    expect(find.byTooltip('检查全部博主更新'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, '测试博主'), findsOneWidget);
+    await tester.tapAt(const Offset(100, 260));
+    await tester.pumpAndSettle();
+    expect(_creatorPanel, findsNothing);
+    await tester.tap(find.text('添加博主'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('roundtable-add-link')),
+        'https://v.douyin.com/ABCD/');
+    await tester.tap(find.textContaining('去视频解析'));
+    for (var i = 0; i < 20 && find.text('解析记录').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('解析记录'), findsOneWidget);
+    expect(find.text('https://v.douyin.com/ABCD/'), findsOneWidget);
+    expect(find.text('开始解析'), findsOneWidget);
+    await tester.tap(find.text('博主圆桌'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(scene), original);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('使用指南的五个整行按钮直接打开对应功能', (tester) async {
+    await open(tester, const Size(900, 620),
+        standalone: true,
+        creators: [
+          {'id': 'a', 'name': '测试博主', 'work_count': 1}
+        ],
+        mediaDirectory: () async => cache,
+        douyinSession: '');
+
+    Future<void> choose(String id) async {
+      await tester.tap(find.byTooltip('使用指南'));
+      await tester.pumpAndSettle();
+      final entry = find.byKey(ValueKey('roundtable-guide-$id'));
+      expect(tester.widget<OutlinedButton>(entry).onPressed, isNotNull);
+      // Hit the empty space between the label and the arrow.
+      await tester
+          .tapAt(tester.getRect(entry).centerRight - const Offset(64, 0));
+      if (id == 'video') {
+        for (var i = 0; i < 20 && find.text('解析记录').evaluate().isEmpty; i++) {
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('使用指南'), findsNothing);
+    }
+
+    await choose('add');
+    expect(find.byKey(const ValueKey('roundtable-add-link')), findsOneWidget);
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.close));
+    await tester.pumpAndSettle();
+
+    await choose('authorize');
+    expect(find.widgetWithText(UiSheetHeader, '平台授权'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+
+    await choose('seats');
+    expect(find.text('保存席位'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    await choose('video');
+    expect(find.text('解析记录'), findsOneWidget);
+    await choose('speakers');
+    expect(find.widgetWithText(UiSheetHeader, '谁来回答？'), findsOneWidget);
+    expect(find.byKey(const ValueKey('roundtable-stage-composer')),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('使用指南未添加博主时提示前置条件，关闭后留在圆桌', (tester) async {
+    await open(tester, const Size(900, 620), standalone: true);
+    await tester.tap(find.byTooltip('使用指南'));
+    await tester.pumpAndSettle();
+    for (final id in ['seats', 'speakers']) {
+      final entry = find.byKey(ValueKey('roundtable-guide-$id'));
+      expect(tester.widget<OutlinedButton>(entry).onPressed, isNull);
+      expect(find.descendant(of: entry, matching: find.text('请先添加一位博主')),
+          findsOneWidget);
+    }
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('使用指南'), findsNothing);
+    expect(find.byKey(const ValueKey('roundtable-scene')), findsOneWidget);
+  });
+
+  testWidgets('独立版启动只检测，确认后仅同步选中的作品', (tester) async {
+    final store = _ProfileImportStore();
+    store.creators.add({
+      'id': 'a',
+      'name': '更新测试',
+      'work_count': 0,
+      'source_account_id': 'author',
+      'channel': 'douyin'
+    });
+    await open(tester, const Size(900, 620),
+        standalone: true,
+        store: store,
+        adapter: _UpdateAdapter.new,
+        mediaDirectory: () async => cache,
+        douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    expect(find.text('2 条待同步'), findsOneWidget);
+    expect(find.text('发现 2 个新作品'), findsNothing);
+    expect(find.textContaining('查看更新'), findsNothing);
+    await tester.tap(find.widgetWithText(ListTile, '更新测试'));
+    await tester.pumpAndSettle();
+    expect(store.works, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('library-sync')));
+    await tester.pumpAndSettle();
+    expect(find.text('补齐往期作品'),findsOneWidget);
+    expect(find.text('同步记录'),findsOneWidget);
+    expect(find.text('请先勾选作品'),findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close).last);
+    await tester.pumpAndSettle();
+    expect(store.works, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('library-sync')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新增作品2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同步这 1 条新作品'));
+    await tester.pumpAndSettle();
+    expect(store.works!.map((w) => w['title']), ['新增作品2']);
+    expect(store.checkpoints.single['next_cursor'], isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('补齐往期只列出旧作品并按勾选同步', (tester) async {
+    final store = _ProfileImportStore();
+    store.creators.add({
+      'id': 'a',
+      'name': '更新测试',
+      'work_count': 1,
+      'source_account_id': 'author',
+      'channel': 'douyin'
+    });
+    store.works!.add({
+      'id': 'exists',
+      'source_work_id': '100000000009',
+      'title': '已有作品',
+      'metadata': '{}',
+      'published_at': 15000,
+      'channel': 'douyin',
+    });
+    await open(tester, const Size(900, 620),
+        standalone: true,
+        store: store,
+        adapter: _UpdateAdapter.new,
+        mediaDirectory: () async => cache,
+        douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    await tester.tap(find.widgetWithText(ListTile, '更新测试'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-sync')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('补齐往期作品'));
+    await tester.pumpAndSettle();
+    expect(find.text('新增作品2'), findsNothing);
+    expect(store.works, hasLength(1));
+    await tester.tap(find.text('新增作品1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同步这 1 条往期作品'));
+    await tester.pumpAndSettle();
+    expect(store.works!.last['title'], '新增作品1');
+    expect(store.checkpoints.single['sync_scope'], 'past');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('独立版暂停归档优先于新作品，进入详情后才显示继续操作', (tester) async {
+    final store = _ProfileImportStore();
+    store.creators.add({
+      'id': 'a',
+      'name': '暂停测试',
+      'work_count': 67,
+      'source_account_id': 'author',
+      'channel': 'douyin'
+    });
+    store.importJobs['a'] = {
+      'id': 'job',
+      'stage': 'downloading',
+      'status': 'paused',
+    };
+    await open(tester, const Size(900, 620),
+        standalone: true,
+        store: store,
+        adapter: _UpdateAdapter.new,
+        mediaDirectory: () async => cache,
+        douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    expect(find.text('已暂停'), findsOneWidget);
+    expect(find.text('2 条待同步'), findsNothing);
+    expect(find.text('继续归档'), findsNothing);
+    expect(find.textContaining('查看更新'), findsNothing);
+    await tester.tap(find.widgetWithText(ListTile, '暂停测试'));
+    await tester.pumpAndSettle();
+    expect(find.text('同步已暂停'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('library-sync')));
+    await tester.pumpAndSettle();
+    expect(find.text('继续同步'), findsOneWidget);
+    expect(find.text('保存原视频'), findsOneWidget);
+    expect(find.text('进度已保存，可随时继续'), findsOneWidget);
+    expect(find.textContaining('另有 2 个新作品'), findsNothing);
+    expect(store.works, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('逐段校对保留原时间并提示更新知识，取消不写入', (tester) async {
+    final store = _ReviewStore();
+    store.creators.add({'id': 'a','name': '校对样本','work_count': 1,'source_account_id': 'author','channel': 'douyin'});
+    store.works!.add({
+      'id':'w','creator_id':'a','source_version': 1,'source_work_id':'100000000001',
+      'title':'字幕样本','transcript':'户形图','metadata':jsonEncode({
+        'transcript_source':'local_asr','transcript_cues':[
+          {'start_ms': 1250, 'end_ms': 2350, 'text':'户形图'},
+          {'start_ms': 2350, 'end_ms': 4550, 'text':'保留第二段'}]}),
+      'published_at':15000,'channel':'douyin',
+    });
+    await open(tester, const Size(1080, 720),standalone:true,store:store,
+        mediaDirectory: () async => cache,adapter:_UpdateAdapter.new,douyinSession:'fixture');
+    await _openCreatorPanel(tester);
+    await tester.tap(find.widgetWithText(ListTile,'校对样本'));
+    await tester.pumpAndSettle();
+    expect(find.text('自动转写'), findsOneWidget);
+    expect(find.textContaining('可校对'), findsNothing);
+    final review = find.text('校对');
+    final headerY = tester.getCenter(review).dy;
+    for (final finder in [find.text('逐字稿'), find.byTooltip('搜索逐字稿'), find.byTooltip('复制全文')]) {
+      expect(tester.getCenter(finder).dy, closeTo(headerY, 2));
+    }
+    await tester.tap(find.byTooltip('搜索逐字稿'));
+    await tester.pumpAndSettle();
+    expect(review, findsNothing);
+    await tester.enterText(find.byType(TextField).last, '不匹配');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的内容'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的内容'), findsNothing);
+    expect(review, findsOneWidget);
+    for (final save in [false,true]) {
+      await tester.tap(find.text('校对'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('review-cue-0')), '户型图');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(save ? '保存校对' : '取消'));
+      await tester.pumpAndSettle();
+      expect(store.works!.single['source_version'], save ? 2 : 1);
+    }
+    final meta = jsonDecode(store.works!.single['metadata'] as String);
+    expect(meta['transcript_cues'][0],{'start_ms':1250,'end_ms':2350,'text':'户型图'});
+    expect(meta['transcript_cues'][1]['text'],'保留第二段');
+    expect(find.text('已人工校对'), findsOneWidget);
+    expect(find.text('这版逐字稿尚未用于蒸馏'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('作品搜索与当前详情一致，原片丢失时只可下载已保存的逐字稿', (tester) async {
+    final store = _ProfileImportStore();
+    store.creators.add({
+      'id': 'a',
+      'name': '搜索样本',
+      'work_count': 2,
+      'source_account_id': 'author',
+      'channel': 'douyin',
+    });
+    for (final i in [1, 2]) {
+      store.works!.add({
+        'id': 'work-$i',
+        'source_work_id': '10000000000$i',
+        'title': '作品 $i',
+        'metadata': i == 1
+            ? '{"local_media_file":"01010101-0101-0101-0101-010101010101.mp4"}'
+            : '{bad json',
+        'transcript': '这是一段文字 $i',
+        'published_at': 15000,
+        'channel': 'douyin',
+      });
+    }
+    await open(tester, const Size(1080, 720),
+        standalone: true,
+        store: store,
+        mediaDirectory: () async => cache,
+        adapter: _UpdateAdapter.new,
+        douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    await tester.tap(find.widgetWithText(ListTile, '搜索样本'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 40 && find.text('正在打开原片…').evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    expect(find.text('原片和逐字稿已保存'), findsNothing);
+    expect(find.text('找不到原片，请重新归档'), findsOneWidget);
+    await tester.tap(find.text('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('重新转写'), findsNothing);
+    expect(find.text('导入字幕'), findsOneWidget);
+    await tester.tapAt(const Offset(40, 150));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(' 下载 '));
+    await tester.pumpAndSettle();
+    expect(find.text('下载原片'), findsNothing);
+    expect(find.text('下载逐字稿'), findsOneWidget);
+    await tester.tapAt(const Offset(40, 150));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('library-search'));
+    await tester.enterText(field, '作品 2');
+    await tester.pumpAndSettle();
+    expect(find.text('这是一段文字 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索逐字稿'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '不存在');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的内容'), findsOneWidget);
+    await tester.enterText(field, 'Xyz');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的作品'), findsOneWidget);
+    expect(find.byTooltip('复制全文'), findsNothing);
+    expect(find.text(' 下载 '), findsNothing);
     await tester.tap(find.text('知识资产'));
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(brand).dx, closeTo(20, 1));
+    await tester.tap(find.text('博主作品'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, 'Xyz');
+    expect(find.text('没有匹配的作品'), findsOneWidget);
+    await tester.tap(find.byTooltip('清除作品搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('这是一段文字 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('重启后暂停面板只统计本批视频的逐字稿', (tester) async {
+    final store = _ProfileImportStore();
+    store.creators.add({
+      'id': 'a',
+      'name': '逐字稿样本',
+      'work_count': 4,
+      'source_account_id': 'author',
+      'channel': 'douyin',
+    });
+    for (final i in [1, 2, 3, 4]) {
+      store.works!.add({
+        'id': 'work-$i',
+        'source_work_id': '10000000000$i',
+        'title': '作品 $i',
+        'metadata': i == 3 ? '{"images":["image"]}' : '{}',
+        if (i == 1 || i == 4) 'transcript': '已保存',
+        'published_at': 15000,
+        'channel': 'douyin',
+      });
+    }
+    store.importJobs['a'] = {
+      'id': 'a',
+      'status': 'interrupted',
+      'stage': 'transcribing',
+      'result_payload': jsonEncode({
+        'works': {for (final i in [1, 2, 3]) '10000000000$i': i},
+      }),
+    };
+    await open(tester, const Size(1080, 720),
+        standalone: true,
+        store: store,
+        mediaDirectory: () async => cache,
+        adapter: _UpdateAdapter.new,
+        douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    await tester.tap(find.widgetWithText(ListTile, '逐字稿样本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-sync')));
+    await tester.pumpAndSettle();
+    expect(find.text('提取逐字稿'), findsOneWidget);
+    expect(find.text('1 / 2 条', findRichText: true), findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 0.5);
+    expect(find.text('继续同步'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('作品同步面板关闭不暂停，重开后能暂停并从归档断点继续', (tester) async {
+    final store = _ProfileImportStore();
+    store.creators.add({
+      'id': 'a',
+      'name': '进度样本',
+      'work_count': 2,
+      'source_account_id': 'author',
+      'channel': 'douyin',
+    });
+    for (final i in [1, 2]) {
+      store.works!.add({
+        'id': 'work-$i',
+        'source_work_id': '10000000000$i',
+        'title': '视频 $i',
+        'metadata': '{}',
+        'published_at': 15000,
+        'channel': 'douyin',
+      });
+    }
+    store.importJobs['a'] = {
+      'id': 'a',
+      'status': 'paused',
+      'stage': 'downloading',
+      'result_payload': jsonEncode({
+        'author_id': 'author',
+        'cursors': [0],
+        'persisted': true,
+        'works': {for (final i in [1, 2]) '10000000000$i': i},
+      }),
+    };
+    final requests = <_WaitingArchiveAdapter>[];
+    await open(tester, const Size(900, 620),
+        standalone: true,
+        store: store,
+        mediaDirectory: () async => cache,
+        adapter: () {
+          final adapter = _WaitingArchiveAdapter();
+          requests.add(adapter);
+          return adapter;
+        },
+        douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    await tester.tap(find.widgetWithText(ListTile, '进度样本'));
+    await tester.pumpAndSettle();
+    final entry = find.byKey(const ValueKey('library-sync'));
+    final panel = find.byKey(const ValueKey('sync-progress'));
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(panel).width, 412);
+    expect(tester.getTopLeft(panel).dx, greaterThan(450));
+    expect(tester.getSize(panel).height, lessThan(460));
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('继续同步'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('正在保存原视频'), findsOneWidget);
+      expect(find.text('回到作品页'), findsNothing);
+      expect(find.text('暂停同步'), findsOneWidget);
+      expect(requests.where((a) => a.requested.isCompleted), hasLength(i + 1));
+      expect(find.text('0 / 2 条', findRichText: true), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭面板'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(panel, findsNothing);
+      expect(store.importJobs['a']!['status'], 'running');
+      expect(find.text('同步中'), findsOneWidget);
+      await tester.tap(entry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('暂停同步'));
+      await tester.pumpAndSettle();
+      expect(store.importJobs['a']!['status'], 'paused');
+      requests.lastWhere((a) => a.requested.isCompleted).detail.completeError(
+          const DouyinCreatorException('测试结束'));
+      await tester.pumpAndSettle();
+      expect(find.text('继续同步'), findsOneWidget);
+      expect(find.text('0 / 2 条', findRichText: true), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('独立版十位博主满席换人，保留八席', (tester) async {
+    const pref = 'creator_roundtable.display_seats.v1';
+    final ids = List.generate(10, (i) => 'c$i');
+    SharedPreferences.setMockInitialValues({pref: ids.take(8).toList()});
+    final store = _RoundtableDraftStore([
+      for (final id in ids)
+        {'id': id, 'name': '博主$id', 'avatar_url': 'https://example.com/$id'}
+    ]);
+    await open(tester, const Size(900, 620),
+        standalone: true,
+        store: store,
+        portraits: _RoundtablePortraitFixture(
+            File('assets/images/creator_roundtable_douyin.png'),
+            allReady: true),
+        mediaDirectory: () async => cache,
+        douyinSession: '');
+    await tester.tap(find.byKey(const ValueKey('roundtable-seat-settings')));
+    await tester.pumpAndSettle();
+    expect(find.text('换入'), findsNWidgets(2));
+    await tester.tap(find.text('换入').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '博主c0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存席位'));
+    await tester.pumpAndSettle();
+    expect((await SharedPreferences.getInstance()).getStringList(pref),
+        ['c8', ...ids.skip(1).take(7)]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('独立版调整席位先预览，取消不修改已保存席位', (tester) async {
+    const pref = 'creator_roundtable.display_seats.v1';
+    SharedPreferences.setMockInitialValues({
+      pref: ['a', 'b']
+    });
+    final store = _RoundtableDraftStore([
+      for (final id in ['a', 'b'])
+        {'id': id, 'name': '博主$id', 'avatar_url': 'https://example.com/$id'}
+    ]);
+    await open(tester, const Size(900, 620),
+        standalone: true,
+        store: store,
+        portraits: _RoundtablePortraitFixture(
+            File('assets/images/creator_roundtable_douyin.png'),
+            allReady: true),
+        mediaDirectory: () async => cache,
+        douyinSession: '');
+    await tester.tap(find.byKey(const ValueKey('roundtable-seat-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('保存席位'), findsNothing);
+    expect((await SharedPreferences.getInstance()).getStringList(pref), ['a','b']);
+    for (final save in [false, true]) {
+      await tester.tap(find.byKey(const ValueKey('roundtable-seat-settings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Switch).first);
+      await tester.pumpAndSettle();
+      expect(find.text('已入席 1 / 8'), findsOneWidget);
+      await tester.tap(find.text(save ? '保存席位' : '取消'));
+      await tester.pumpAndSettle();
+      expect(
+          (await SharedPreferences.getInstance())
+              .getStringList(pref)!
+              .where((id) => id.isNotEmpty),
+          save ? ['b'] : ['a', 'b']);
+    }
     expect(tester.takeException(), isNull);
   });
 
@@ -1050,7 +1700,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('roundtable-add-link')), findsNothing);
     await _openCreatorPanel(tester);
-    await tester.tap(find.byTooltip('收起博主列表'));
+    await tester.tap(_iconAction('收起博主列表'));
     await tester.pumpAndSettle();
     expect(_creatorPanel, findsNothing);
   });
@@ -1059,15 +1709,15 @@ void main() {
     await open(tester, const Size(1280, 800), configureModels: true);
     final button = find.byKey(const ValueKey('roundtable-configure-model'));
     expect(button, findsOneWidget);
-    expect(find.descendant(of: button, matching: find.text('配置')),
-        findsOneWidget);
-    expect(find.byKey(const ValueKey('roundtable-model-selector')),
-        findsNothing);
+    expect(
+        find.descendant(of: button, matching: find.text('配置')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('roundtable-model-selector')), findsNothing);
     await tester.tap(find.text('知识资产'));
     await tester.pumpAndSettle();
     expect(button, findsOneWidget);
-    expect(find.descendant(of: button, matching: find.text('配置')),
-        findsOneWidget);
+    expect(
+        find.descendant(of: button, matching: find.text('配置')), findsOneWidget);
   });
 
   testWidgets('初次进入展示实景、两项标签、引导和底部提问栏', (tester) async {
@@ -1094,14 +1744,14 @@ void main() {
     expect(find.byTooltip('展开博主列表'), findsOneWidget);
     expect(find.text('向圆桌专家提问…'), findsOneWidget);
     await _openCreatorPanel(tester);
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     expect(find.textContaining('快速开始'), findsNothing);
     expect(
         (await SharedPreferences.getInstance())
             .getBool('creator_roundtable.guide_dismissed.v1'),
         isTrue);
-    await tester.tap(find.byTooltip('收起博主列表'));
+    await tester.tap(_iconAction('收起博主列表'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('知识资产'));
     await tester.pumpAndSettle();
@@ -1145,7 +1795,7 @@ void main() {
 
   testWidgets('未配置模型或渠道时点击添加博主必须先提示完成配置', (tester) async {
     await open(tester, const Size(1100, 780));
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('+ 添加博主'));
@@ -1341,7 +1991,7 @@ void main() {
       adapter: () => adapter,
       douyinSession: 'fixture',
     );
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('+ 添加博主'));
@@ -1384,7 +2034,7 @@ void main() {
       adapter: () => adapter,
       douyinSession: 'fixture',
     );
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('+ 添加博主'));
@@ -1425,7 +2075,7 @@ void main() {
       adapter: () => adapter,
       douyinSession: 'fixture',
     );
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('+ 添加博主'));
@@ -1668,9 +2318,10 @@ void main() {
         of: find.text('打开原地址'),
         matching: find.byWidgetPredicate((widget) => widget is OutlinedButton));
     final originalButton = tester.widget<OutlinedButton>(openOriginal);
-    expect(originalButton.style?.backgroundColor?.resolve({}), Colors.white);
-    expect(originalButton.style?.side?.resolve({})?.color,
-        const Color(0xFFE2EAF0));
+    expect(originalButton.style?.backgroundColor?.resolve({}),
+        RoundtablePalette.surface);
+    expect(
+        originalButton.style?.side?.resolve({})?.color, RoundtablePalette.line);
     expect(
         find.descendant(
             of: openOriginal,
@@ -1972,8 +2623,7 @@ void main() {
     expect(find.text('正在下载作品媒体…'), findsWidgets);
     expect(
       tester
-          .widget<OutlinedButton>(
-              find.widgetWithText(OutlinedButton, '停止同步'))
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, '停止同步'))
           .onPressed,
       isNull,
     );
@@ -1987,8 +2637,11 @@ void main() {
 
   test('历史同步日志的长标签按两个字显示', () {
     for (final (tag, label) in [
-      ('转写恢复', '恢复'), ('蒸馏进度', '进度'),
-      ('转写组件', '组件'), ('防风控', '限速'), ('归档', '归档'),
+      ('转写恢复', '恢复'),
+      ('蒸馏进度', '进度'),
+      ('转写组件', '组件'),
+      ('防风控', '限速'),
+      ('归档', '归档'),
     ]) {
       final entry = CreatorSyncLogEntry.fromJson({'tag': tag, 'text': '日志正文'});
       expect(entry?.label, label);
@@ -2000,13 +2653,17 @@ void main() {
     final store = _TranscriptSyncStore();
     await store.saveCreatorActivityLogs('a', [
       const CreatorSyncLogEntry(
-        time: '11:39:23', tag: '归档', text: '本轮新增归档 2 个视频',
+        time: '11:39:23',
+        tag: '归档',
+        text: '本轮新增归档 2 个视频',
       ).toJson(),
     ]);
     final adapter = _WaitingSyncAdapter();
     final captions = _WaitingCaptionAdapter();
-    await open(tester, const Size(1200, 750), store: store,
-        douyinSession: 'fixture', adapter: () => adapter,
+    await open(tester, const Size(1200, 750),
+        store: store,
+        douyinSession: 'fixture',
+        adapter: () => adapter,
         archiver: () => CreatorRemoteMedia(adapter: captions));
     await _openCreatorPanel(tester);
     await tester.tap(find.text('后台同步博主'));
@@ -2021,10 +2678,16 @@ void main() {
     adapter.request.complete({
       'author': {'id': 'author'},
       'posts': [
-        {'id': '100000000001', 'published_at': 2,
-          'subtitle_url': 'https://sf1.douyinstatic.com/first'},
-        {'id': '100000000002', 'published_at': 1,
-          'subtitle_url': 'https://sf1.douyinstatic.com/second'},
+        {
+          'id': '100000000001',
+          'published_at': 2,
+          'subtitle_url': 'https://sf1.douyinstatic.com/first'
+        },
+        {
+          'id': '100000000002',
+          'published_at': 1,
+          'subtitle_url': 'https://sf1.douyinstatic.com/second'
+        },
       ],
       'next_cursor': null,
     });
@@ -2032,14 +2695,16 @@ void main() {
     expect(captions.requestedSecond, isTrue);
     expect(captions.secondRequest.isCompleted, isFalse);
     expect(find.text('第一条新保存的逐字稿'), findsOneWidget);
-    final progress = tester.widget<CreatorSyncStatusBar>(
-        find.byType(CreatorSyncStatusBar));
+    final progress =
+        tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
     expect(progress.statusLabel, '下载归档 1 / 2 条');
     expect(progress.subtitle, '逐字稿提取 1 / 2 条');
     expect(progress.progress, 0.5);
     expect(progress.logs.map((entry) => entry.text),
         isNot(anyElement(startsWith('本轮新增'))));
-    expect(progress.logs.where((entry) => entry.state == CreatorSyncLogState.active),
+    expect(
+        progress.logs
+            .where((entry) => entry.state == CreatorSyncLogState.active),
         [progress.logs.last]);
     expect(progress.logs.last.text, '下载归档 1 / 2 条 · 逐字稿提取 1 / 2 条');
     expect(find.text('…'), findsOneWidget);
@@ -2138,7 +2803,8 @@ void main() {
         of: tabs, matching: find.widgetWithText(RoundtableSegmentItem, '逐字稿'));
     final audioTab = find.descendant(
         of: tabs, matching: find.widgetWithText(RoundtableSegmentItem, '音频'));
-    expect(tester.widget<RoundtableSegmentItem>(transcriptTab).selected, isTrue);
+    expect(
+        tester.widget<RoundtableSegmentItem>(transcriptTab).selected, isTrue);
     expect(tester.widget<RoundtableSegmentItem>(audioTab).selected, isFalse);
     expect(tester.getCenter(audioTab).dy, tester.getCenter(transcriptTab).dy);
     expect(tester.getRect(audioTab).right,
@@ -2155,7 +2821,8 @@ void main() {
         tester.widget<RoundtableSegmentItem>(transcriptTab).selected, isFalse);
     await tester.tap(transcriptTab);
     await tester.pumpAndSettle();
-    expect(tester.widget<RoundtableSegmentItem>(transcriptTab).selected, isTrue);
+    expect(
+        tester.widget<RoundtableSegmentItem>(transcriptTab).selected, isTrue);
     expect(tester.widget<RoundtableSegmentItem>(audioTab).selected, isFalse);
     expect(find.text('原稿仍可读取。'), findsOneWidget);
     expect(find.text('音频验收作品'), findsWidgets);
@@ -2316,8 +2983,7 @@ void main() {
     final sourceLabel = find.text('来源博主 *');
     final selectAll = find.widgetWithText(TextButton, '全选');
     expect(find.byType(TextField), findsOneWidget);
-    expect(
-        find.byKey(const ValueKey('roundtable-asset-prompt')), findsNothing);
+    expect(find.byKey(const ValueKey('roundtable-asset-prompt')), findsNothing);
     expect(tester.getCenter(sourceLabel).dy, tester.getCenter(selectAll).dy);
     expect(tester.getTopRight(sourceLabel).dx, tester.getTopLeft(selectAll).dx);
     expect(tester.getRect(titleField).right,
@@ -2473,7 +3139,8 @@ void main() {
                           }
                           return jsonEncode({
                             'sections': [
-                              for (final heading in CreatorAssetKind.web.sections)
+                              for (final heading
+                                  in CreatorAssetKind.web.sections)
                                 {
                                   'heading': heading,
                                   'text': '先核对已有支出',
@@ -2569,33 +3236,72 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('三种完整资产列表分别显示类型、总数和操作', (tester) async {
-    await open(tester, const Size(1400, 960), assets: [
-      {'kind': 'ebook', 'title': '电子书甲', 'created': 1000},
-      {'kind': 'web', 'title': '网页甲', 'created': 1000},
-      {'kind': 'skill', 'title': '技能甲', 'created': 1000},
+  testWidgets('工作台生成新文件与继续未完成记录分开', (tester) async {
+    final store = _AssetActionStore();
+    store.creators.add({'id': 'a', 'name': '当前博主', 'channel': 'douyin', 'work_count': 1});
+    await open(tester, const Size(1080, 820), store: store, standalone: true, configureModels: true);
+    await tester.tap(find.text('知识资产'));
+    await tester.pumpAndSettle();
+    expect(find.text('生成'), findsNWidgets(3));
+    expect(find.text('已完成的电子书'), findsOneWidget);
+    expect(find.text('未完成的网页'), findsOneWidget);
+    await tester.tap(find.text('继续生成'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('「未完成的网页」'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('creator-generate-web')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('confirm-asset')), findsOneWidget);
+    expect(find.text('网页名称'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(store.assets, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('单个博主的资产按钮不采用其他博主的成品或进度', (tester) async {
+    final store = _AssetActionStore();
+    store.creators
+        .add({'id': 'a', 'name': '当前博主', 'work_count': 0, 'channel': 'douyin'});
+    await open(tester, const Size(1080, 820), store: store, standalone: true);
+    await _openCreatorPanel(tester);
+    await tester.tap(find.widgetWithText(ListTile, '当前博主'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('知识资产'));
+    await tester.pumpAndSettle();
+    expect(find.text('生成'), findsNWidgets(3));
+    expect(find.text('已完成的电子书'), findsNothing);
+    expect(find.text('再生成一份'), findsNothing);
+    expect(find.text('继续生成'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('每栏仅显示最近两条，抽屉支持类型切换和标题搜索', (tester) async {
+    await open(tester, const Size(900, 680), standalone: true, assets: [
+      for (int i = 0; i < 3; i++)
+        {'kind': 'ebook', 'title': '手册$i', 'created': 1000 + i},
+      {'kind': 'web', 'title': '网页甲', 'created': 999}
     ]);
     await tester.tap(find.text('知识资产'));
     await tester.pumpAndSettle();
-    for (final (index, kind) in ['电子书', '网页', '技能'].indexed) {
-      final more = find.text('查看更多').at(index);
-      await tester.ensureVisible(more);
-      await tester.tap(more);
-      await tester.pumpAndSettle();
-      final dialog = find.byType(Dialog);
-      expect(find.descendant(of: dialog, matching: find.text('$kind资产')),
-          findsOneWidget);
-      expect(find.descendant(of: dialog, matching: find.text('1 项$kind')),
-          findsOneWidget);
-      expect(find.descendant(of: dialog, matching: find.text('$kind甲')),
-          findsOneWidget);
-      expect(find.descendant(of: dialog, matching: find.byTooltip('打开')),
-          findsOneWidget);
-      expect(find.descendant(of: dialog, matching: find.byTooltip('下载')),
-          findsOneWidget);
-      await tester.tap(find.text('完成'));
-      await tester.pumpAndSettle();
-    }
+    expect(find.text('手册0'), findsNothing);
+    expect(find.text('手册2'), findsOneWidget);
+    expect(find.byTooltip('下载'), findsNWidgets(3));
+    await tester.tap(find.text('查看全部 3 条记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('手册0'), findsOneWidget);
+    await tester.tap(find.text('全部  4'));
+    await tester.pumpAndSettle();
+    expect(find.text('网页甲'), findsNWidgets(2));
+    await tester.enterText(find.byType(TextField), '手册0');
+    await tester.pumpAndSettle();
+    expect(find.text('网页甲'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+    expect(find.text('手册2'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -2650,7 +3356,8 @@ void main() {
     final expandedScene = tester.getRect(scene);
     expect(expandedScene.width, lessThan(sceneRect.width));
     expect(expandedScene.height, sceneRect.height);
-    expect(tester.getRect(_creatorPanel).left, greaterThan(expandedScene.right));
+    expect(
+        tester.getRect(_creatorPanel).left, greaterThan(expandedScene.right));
     final composer = find.byKey(const ValueKey('roundtable-stage-composer'));
     expect(tester.getRect(composer).bottom, expandedScene.bottom - 12);
     await tester.binding.setSurfaceSize(const Size(720, 805));
@@ -2683,7 +3390,7 @@ void main() {
     await tester.tap(find.byTooltip('返回博主列表'));
     await tester.pumpAndSettle();
     expect(_creatorPanel, findsOneWidget);
-    await tester.tap(find.byTooltip('收起博主列表'));
+    await tester.tap(_iconAction('收起博主列表'));
     await tester.pumpAndSettle();
     expect(_creatorPanel, findsNothing);
     expect(tester.getRect(scene), sceneRect);
@@ -2794,9 +3501,9 @@ void main() {
     await tester.pumpAndSettle();
     final activeFace = tester.widget<IconButton>(send).icon as Ink;
     final sendFace = activeFace.decoration as BoxDecoration;
-    expect(sendFace.color, const Color(0xFF182332));
+    expect(sendFace.color, RoundtablePalette.accent);
     expect(sendFace.shape, BoxShape.circle);
-    expect((activeFace.child as Icon).color, Colors.white);
+    expect((activeFace.child as Icon).color, RoundtablePalette.canvas);
     expect(tester.getSize(send), const Size.square(32));
     expectComposerAlignment(input, [select, send]);
     expect(
@@ -2833,7 +3540,7 @@ void main() {
     expect(stageSeats, findsOneWidget);
     expect(
         tester.widget<UiInputField>(input).focusNode?.hasPrimaryFocus, isTrue);
-    await tester.tap(find.byTooltip('关闭'));
+    await tester.tap(_iconAction('关闭'));
     await tester.pumpAndSettle();
     expect(composer, findsOneWidget);
   });
@@ -3030,7 +3737,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('已展示 1 / 8 席'), findsOneWidget);
     // 无需点击「完成」，直接关闭弹窗后变更已生效并持久化
-    await tester.tap(find.byTooltip('关闭'));
+    await tester.tap(_iconAction('关闭'));
     await tester.pumpAndSettle();
     expect(find.text('展示席位  1 / 8'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -3104,7 +3811,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('已展示 2 / 8 席'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('关闭'));
+    await tester.tap(_iconAction('关闭'));
     await tester.pumpAndSettle();
     expect(find.text('展示席位  2 / 8'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -3180,7 +3887,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('已展示 0 / 8 席'), findsOneWidget);
     expect(find.text('暂无公开头像'), findsOneWidget);
-    expect(find.text('需先生成形象后再上桌'), findsOneWidget);
+    expect(find.byTooltip('需先生成形象后再上桌，支持多位博主并行生成形象。'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '生成形象'));
     await tester.pumpAndSettle();
     expect(find.text('生成席位形象'), findsOneWidget);
@@ -3347,6 +4054,12 @@ void main() {
     expect(find.text('媒体存储位置'), findsOneWidget);
     expect(find.text('添加服务商'), findsNothing);
     expect(find.text('OpenAI'), findsNothing);
+
+    await tester.tap(find.text('博主圆桌'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('roundtable-scene')), findsOneWidget);
+    expect(find.byKey(const ValueKey('roundtable-configure-model')),
+        findsOneWidget);
   });
 
   testWidgets('粘贴博主主页分享文案默认全量分页拉取、防风控休眠并逐页落库记录断点', (tester) async {
@@ -3424,8 +4137,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '暂停'));
     await tester.pumpAndSettle();
     expect(find.text('已暂停 · 同步作品'), findsWidgets);
-    expect(find.text('已暂停 · 同步作品 1 / 25 条，已保存 1 页。'),
-        findsOneWidget);
+    expect(find.text('已暂停 · 同步作品 1 / 25 条，已保存 1 页。'), findsOneWidget);
     expect(store.importJobs['a']?['status'], 'paused');
     expect(adapter.fetchedCursors, isEmpty);
     await tester.tap(find.widgetWithText(FilledButton, '继续同步'));
@@ -3443,7 +4155,8 @@ void main() {
   });
 
   testWidgets('恢复归档时先记录剩余作品数，首条进度使用同一分母', (tester) async {
-    final root = Directory.systemTemp.createTempSync('roundtable-archive-count-');
+    final root =
+        Directory.systemTemp.createTempSync('roundtable-archive-count-');
     addTearDown(() => root.deleteSync(recursive: true));
     const archivedFile = '12345678-1234-1234-1234-123456789abc.mp4';
     const archivedImage = '12345678-1234-1234-1234-123456789abc.jpg';
@@ -3456,34 +4169,50 @@ void main() {
       ..writeAsBytesSync([0]);
     final store = _ImportStore();
     store.creators.add({
-      'id': 'a', 'name': '归档恢复样本', 'channel': 'douyin',
-      'source_account_id': 'archive-author', 'work_count': 4,
+      'id': 'a',
+      'name': '归档恢复样本',
+      'channel': 'douyin',
+      'source_account_id': 'archive-author',
+      'work_count': 4,
     });
     for (final i in [1, 2, 3]) {
       store.works!.add({
-        'id': 'work-$i', 'source_work_id': '10000000000$i',
+        'id': 'work-$i',
+        'source_work_id': '10000000000$i',
         'title': '视频 $i',
         'metadata': jsonEncode({if (i == 1) 'local_media_file': archivedFile}),
         if (i == 1) 'transcript': '已有逐字稿',
       });
     }
     store.works!.add({
-      'id': 'work-4', 'source_work_id': '100000000004', 'title': '已归档图文',
+      'id': 'work-4',
+      'source_work_id': '100000000004',
+      'title': '已归档图文',
       'metadata': jsonEncode({
         'images': [imageSource],
-        'local_images': {'0': {'source': imageSource, 'file': archivedImage}},
+        'local_images': {
+          '0': {'source': imageSource, 'file': archivedImage}
+        },
       }),
     });
     store.importJobs['a'] = {
-      'id': 'a', 'status': 'paused', 'stage': 'downloading',
+      'id': 'a',
+      'status': 'paused',
+      'stage': 'downloading',
       'result_payload': jsonEncode({
-        'author_id': 'archive-author', 'cursors': [0], 'persisted': true,
-        'works': {for (final i in [1, 2, 3, 4]) '10000000000$i': i},
+        'author_id': 'archive-author',
+        'cursors': [0],
+        'persisted': true,
+        'works': {
+          for (final i in [1, 2, 3, 4]) '10000000000$i': i
+        },
       }),
     };
     final adapter = _WaitingArchiveAdapter();
-    await open(tester, const Size(1200, 850), store: store,
-        mediaDirectory: () async => root, adapter: () => adapter,
+    await open(tester, const Size(1200, 850),
+        store: store,
+        mediaDirectory: () async => root,
+        adapter: () => adapter,
         douyinSession: 'fixture');
     await _openCreatorPanel(tester);
     await tester.tap(find.widgetWithText(TextButton, '继续处理'));
@@ -3494,8 +4223,8 @@ void main() {
       await tester.pump();
     }
     await tester.pumpAndSettle();
-    final bar = tester.widget<CreatorSyncStatusBar>(
-        find.byType(CreatorSyncStatusBar));
+    final bar =
+        tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
     expect(bar.statusLabel, startsWith('下载归档 2 / 4 条'));
     expect(bar.subtitle, '逐字稿提取 1 / 3 条');
     expect(bar.progress, 0.5);
@@ -3510,13 +4239,14 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('roundtable-sync-action')));
     await tester.pumpAndSettle();
-    final stopped = tester.widget<CreatorSyncStatusBar>(
-        find.byType(CreatorSyncStatusBar));
+    final stopped =
+        tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
     expect(stopped.status, CreatorSyncVisualStatus.paused);
     expect(stopped.logs.last.label, '暂停');
     expect(stopped.logs.last.state, CreatorSyncLogState.warning);
     expect(stopped.logs.last.text, '已暂停 · 下载归档 2 / 4 条 · 逐字稿提取 1 / 3 条。');
-    expect(stopped.logs.any((entry) => entry.state == CreatorSyncLogState.active),
+    expect(
+        stopped.logs.any((entry) => entry.state == CreatorSyncLogState.active),
         isFalse);
     expect(find.text('…'), findsNothing);
     adapter.detail.completeError(const DouyinCreatorException('测试结束'));
@@ -3527,20 +4257,26 @@ void main() {
   testWidgets('暂停的蒸馏任务在详情状态标签和提示区都使用黄色', (tester) async {
     final store = _DistillableImportStore();
     store.creators.add({
-      'id': 'a', 'name': '暂停配色样本', 'channel': 'douyin',
-      'source_account_id': 'paused-author', 'work_count': 1,
+      'id': 'a',
+      'name': '暂停配色样本',
+      'channel': 'douyin',
+      'source_account_id': 'paused-author',
+      'work_count': 1,
     });
     store.works!.add({'id': 'work', 'title': '测试作品', 'metadata': '{}'});
     store.importJobs['a'] = {'status': 'paused', 'stage': 'analyzing'};
     store._job = {
-      'status': 'paused', 'source_snapshot': '[]', 'request_payload': '{}',
+      'status': 'paused',
+      'source_snapshot': '[]',
+      'request_payload': '{}',
       'error': '已暂停，可继续蒸馏。',
     };
     await open(tester, const Size(1200, 850), store: store);
     await _openCreatorPanel(tester);
     await tester.tap(find.text('暂停配色样本'));
     await tester.pumpAndSettle();
-    final bar = tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
+    final bar =
+        tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
     expect(bar.status, CreatorSyncVisualStatus.paused);
     for (final label in ['已暂停 · 蒸馏专家', '已暂停']) {
       expect(tester.widget<Text>(find.text(label)).style?.color,
@@ -3618,7 +4354,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(CreatorImportFeedback), findsNothing);
     expect(find.text('收起日志'), findsOneWidget);
-    final bar = tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
+    final bar =
+        tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
     final messages = bar.logs.map((entry) => entry.text).join(' ');
     expect(messages, contains('蒸馏已完成 1 / 2 批，剩余 1 批。'));
     expect(messages, contains('默认模型已从 文本模型 A 改为 文本模型 B'));
@@ -3636,17 +4373,24 @@ void main() {
   testWidgets('图谱生成时暂停只记录一条已保存批次摘要', (tester) async {
     final store = _DistillableImportStore();
     store.creators.add({
-      'id': 'a', 'name': '图谱暂停博主', 'channel': 'douyin',
+      'id': 'a',
+      'name': '图谱暂停博主',
+      'channel': 'douyin',
       'source_account_id': 'graph-author',
     });
     store.importJobs['a'] = {
-      'id': 'a', 'status': 'paused', 'stage': 'analyzing',
+      'id': 'a',
+      'status': 'paused',
+      'stage': 'analyzing',
       'result_payload': jsonEncode({
-        'author_id': 'graph-author', 'cursors': [0], 'works': {},
+        'author_id': 'graph-author',
+        'cursors': [0],
+        'works': {},
       }),
     };
     store._job = {
-      'id': 'expert-job', 'status': 'paused',
+      'id': 'expert-job',
+      'status': 'paused',
       'request_payload': '{"creator_ids":["a"]}',
       'model_snapshot': '{"provider_id":"test","model_id":"gpt-test-a"}',
       'source_snapshot': jsonEncode([
@@ -3656,20 +4400,30 @@ void main() {
         'completed_groups': [0],
         'accepted_methods': [
           {
-            'id': 'method', 'problem': '费用核对',
-            'steps': [{'action': '核对收据', 'evidence_ids': ['e1']}],
+            'id': 'method',
+            'problem': '费用核对',
+            'steps': [
+              {
+                'action': '核对收据',
+                'evidence_ids': ['e1']
+              }
+            ],
           },
         ],
       }),
     };
     final topicResponse = Completer<String>();
     await open(tester, const Size(1200, 850),
-        store: store, configureModels: true, douyinSession: 'fixture',
-        modelClient: _FakeDistillModelClient(topicResponse: topicResponse.future));
+        store: store,
+        configureModels: true,
+        douyinSession: 'fixture',
+        modelClient:
+            _FakeDistillModelClient(topicResponse: topicResponse.future));
     await _openCreatorPanel(tester);
     await tester.tap(find.widgetWithText(TextButton, '继续蒸馏'));
     await tester.pumpAndSettle();
-    CreatorSyncStatusBar bar() => tester.widget(find.byType(CreatorSyncStatusBar));
+    CreatorSyncStatusBar bar() =>
+        tester.widget(find.byType(CreatorSyncStatusBar));
     expect(bar().statusLabel, '知识图谱 · 主题归类 0 / 1 批');
 
     await tester.tap(find.byKey(const ValueKey('roundtable-sync-action')));
@@ -3769,7 +4523,8 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'creator_roundtable.model.v1': jsonEncode(['test', 'gpt-test-a']),
     });
-    final root = Directory.systemTemp.createTempSync('roundtable-portrait-step-');
+    final root =
+        Directory.systemTemp.createTempSync('roundtable-portrait-step-');
     addTearDown(() => root.delete(recursive: true));
     final png = File('assets/images/creator_roundtable_douyin.png')
         .copySync('${root.path}/portrait.png');
@@ -3790,7 +4545,7 @@ void main() {
       adapter: () => adapter,
       douyinSession: 'fixture',
     );
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('+ 添加博主'));
@@ -3859,7 +4614,7 @@ void main() {
       adapter: () => adapter,
       douyinSession: 'fixture',
     );
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('+ 添加博主'));
@@ -4016,7 +4771,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(credentials.requested, 1);
     expect(find.byType(CreatorImportFeedback), findsNothing);
-    final progress = tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
+    final progress =
+        tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
     expect(progress.statusLabel, '正在准备作品…');
     expect(progress.logsOpen, isTrue);
     expect(progress.actionLabel, '暂停');
@@ -4094,7 +4850,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(credentials.requested, 1);
     expect(find.byType(CreatorImportFeedback), findsNothing);
-    final progress = tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
+    final progress =
+        tester.widget<CreatorSyncStatusBar>(find.byType(CreatorSyncStatusBar));
     expect(progress.statusLabel, '正在准备作品…');
     expect(progress.logsOpen, isTrue);
     expect(progress.actionLabel, '暂停');
@@ -4171,7 +4928,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('配置渠道'));
@@ -4278,7 +5035,7 @@ void main() {
     expect(html, contains('enhanceVideoStage'));
   });
 
-  testWidgets('知识资产开始生成与生成按钮永不置灰，缺少前提时在工作日志中展示原因', (tester) async {
+  testWidgets('知识资产在填写名称前说明缺少知识或模型，保留已有文件', (tester) async {
     Future<void> openKnowledgeTab({
       required LocalWorkspaceStore store,
       bool configureModels = false,
@@ -4295,44 +5052,20 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // 1. 暂无已蒸馏博主：点击「开始生成」直接打开弹窗，点击「生成」在工作日志记录原因
-    await openKnowledgeTab(
-      store: _RoundtableStore(const [], null, const []),
-      configureModels: false,
-    );
     final generateBtn = find.byKey(const ValueKey('creator-generate-ebook'));
-    expect(generateBtn, findsOneWidget);
-    await tester.ensureVisible(generateBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(generateBtn);
-    await tester.pumpAndSettle();
-    expect(find.text('生成电子书'), findsOneWidget);
-    await tester.tap(find.text('生成'));
-    await tester.pumpAndSettle();
-    expect(find.text('生成失败'), findsOneWidget);
-    expect(
-      find.text('生成中断：当前还没有完成蒸馏的博主，请先完成博主蒸馏后再生成。'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('完成'));
-    await tester.pumpAndSettle();
-
-    // 2. 有已蒸馏博主但未配置模型：点击「开始生成」与「生成」后在工作日志记录原因
-    await openKnowledgeTab(
-      store: _PublishedRoundtableStore(const []),
-      configureModels: false,
-    );
-    await tester.ensureVisible(generateBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(generateBtn);
-    await tester.pumpAndSettle();
-    expect(find.text('生成电子书'), findsOneWidget);
-    await tester.tap(find.text('生成'));
-    await tester.pumpAndSettle();
-    expect(find.text('生成失败'), findsOneWidget);
-    expect(find.text('生成中断：请先在「配置」中启用可用模型。'), findsOneWidget);
-    await tester.tap(find.text('完成'));
-    await tester.pumpAndSettle();
+    await openKnowledgeTab(store: _RoundtableStore(const [], null, const []));
+    expect(tester.widget<OutlinedButton>(generateBtn).onPressed, isNull);
+    expect(find.text('添加博主并完成蒸馏后可生成'), findsOneWidget);
+    expect(find.byKey(const ValueKey('confirm-asset')), findsNothing);
+    await openKnowledgeTab(store: _PublishedRoundtableStore(const []));
+    expect(tester.widget<OutlinedButton>(generateBtn).onPressed, isNull);
+    expect(find.text('暂无可用方法，请先完成蒸馏'), findsOneWidget);
+    final ready = _AssetActionStore();
+    ready.creators.add({'id': 'a', 'name': '当前博主', 'channel': 'douyin', 'work_count': 1});
+    await openKnowledgeTab(store: ready);
+    expect(tester.widget<OutlinedButton>(generateBtn).onPressed, isNull);
+    expect(find.text('去配置模型'), findsOneWidget);
+    expect(find.text('已完成的电子书'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -4387,8 +5120,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(
-        find.byKey(const ValueKey('roundtable-asset-prompt')), findsNothing);
+    expect(find.byKey(const ValueKey('roundtable-asset-prompt')), findsNothing);
     expect(find.text('恢复默认'), findsNothing);
 
     await tester.tap(find.text('生成'));
@@ -4401,8 +5133,7 @@ void main() {
     expect(sentInstruction, defaultCreatorAssetPrompt(CreatorAssetKind.web));
   });
 
-  testWidgets('未配置生图模型时，导入日志明确提示暂未检测到生图模型并跳过，蒸馏完成后再次提示用户',
-      (tester) async {
+  testWidgets('未配置生图模型时，导入日志明确提示暂未检测到生图模型并跳过，蒸馏完成后再次提示用户', (tester) async {
     SharedPreferences.setMockInitialValues({
       'creator_roundtable.model.v1': jsonEncode(['deepseek', 'deepseek-chat']),
     });
@@ -4425,8 +5156,7 @@ void main() {
         ),
         modelCatalogProvider.overrideWith((_) async =>
             const ModelCatalog(providers: [], modelsByProviderId: {})),
-        modelServiceStoreProvider
-            .overrideWithValue(_TextOnlyCredentials()),
+        modelServiceStoreProvider.overrideWithValue(_TextOnlyCredentials()),
         creatorRoundtableModelClientProvider
             .overrideWithValue(_FakeDistillModelClient()),
         creatorAssetDirectoryProvider.overrideWithValue(() async => root),
@@ -4441,7 +5171,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('关闭引导'));
+    await tester.tap(_iconAction('关闭引导'));
     await tester.pumpAndSettle();
     await _openCreatorPanel(tester);
     await tester.tap(find.text('+ 添加博主'));
@@ -4547,7 +5277,8 @@ class _DistillableImportStore extends _ImportStore {
   Future<void> failCreatorJob(String id, String error) async {}
 
   @override
-  Future<void> pauseCreatorExpertJob(String id, {bool interrupted = false}) async {
+  Future<void> pauseCreatorExpertJob(String id,
+      {bool interrupted = false}) async {
     expect(id, _job!['id']);
     _job = {..._job!, 'status': interrupted ? 'interrupted' : 'paused'};
   }
@@ -4617,9 +5348,12 @@ class _DistillableImportStore extends _ImportStore {
   }
 
   @override
-  Future<void> checkpointCreatorGraphBatch(String id, {required bool topics,
-      required String key, required List<Map<String, Object>> result}) async {
-    final saved = jsonDecode(_job!['result_payload'] as String) as Map<String, dynamic>;
+  Future<void> checkpointCreatorGraphBatch(String id,
+      {required bool topics,
+      required String key,
+      required List<Map<String, Object>> result}) async {
+    final saved =
+        jsonDecode(_job!['result_payload'] as String) as Map<String, dynamic>;
     final field = topics ? 'graph_topic_batches' : 'graph_precedence_batches';
     final batches = (saved[field] as Map?) ?? {};
     saved[field] = {...batches, key: result};

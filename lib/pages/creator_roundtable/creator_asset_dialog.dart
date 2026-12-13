@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'asset_scope_picker.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -10,10 +12,13 @@ import 'package:zhiban_ui/zhiban_ui.dart';
 import '../local_workspace/services/local_workspace_store.dart';
 import 'creator_roundtable_chat.dart';
 import 'services/creator_asset_workflow.dart';
+import 'services/knowledge_scope.dart';
 import 'services/creator_expert_workflow.dart';
 import 'services/creator_subtitles.dart';
 import 'creator_roundtable_controls.dart';
 import 'creator_roundtable_style.dart';
+
+part 'asset_form.dart';
 
 bool creatorAssetSnapshotMatchesCreator(
   String? sourceSnapshot,
@@ -38,6 +43,19 @@ bool creatorAssetSnapshotMatchesCreator(
   }
 }
 
+Future<LocalRow?> resumableCreatorAsset(
+    LocalWorkspaceStore store, CreatorAssetKind kind, String? scopedId) async {
+  final job = await store.lastResumableCreatorAssetJob(kind.name);
+  if (job == null || scopedId == null) return job;
+  return creatorAssetSnapshotMatchesCreator(
+    job['source_snapshot'] as String?,
+    scopedId,
+    exactSingle: true,
+  )
+      ? job
+      : null;
+}
+
 Future<Directory> creatorAssetDirectory() async => Directory(
     '${(await getApplicationSupportDirectory()).path}/creator-assets');
 final creatorAssetDirectoryProvider = Provider<Future<Directory> Function()>(
@@ -54,6 +72,13 @@ class CreatorAssetDialog extends ConsumerStatefulWidget {
     required this.resolveModel,
     this.resolveOriginalModel,
     this.scopedCreator,
+    this.resumeJob,
+    this.available,
+    this.initialRange,
+    this.onDismiss,
+    this.onRunning,
+    this.minimize,
+    this.matchKnowledgeSelection = false,
   });
 
   final CreatorAssetKind kind;
@@ -64,6 +89,13 @@ class CreatorAssetDialog extends ConsumerStatefulWidget {
   final Future<RoundtableModel> Function(Map<String, Object>, CancelToken)?
       resolveOriginalModel;
   final LocalRow? scopedCreator;
+  final LocalRow? resumeJob;
+  final bool matchKnowledgeSelection;
+  final List<LocalRow>? available;
+  final AssetRange? initialRange;
+  final ValueChanged<LocalRow?>? onDismiss;
+  final VoidCallback? minimize;
+  final void Function(String?, List<Object?>, String?)? onRunning;
 
   @override
   ConsumerState<CreatorAssetDialog> createState() => _CreatorAssetDialogState();
@@ -90,6 +122,7 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
   List<String> _failedSections = const [];
   String? _failureSuggestion;
   bool _isReviewRejection = false;
+  late AssetRange _range = widget.initialRange ?? AssetRange(widget.experts, '');
   late final _selected =
       widget.experts.map((expert) => expert['id'] as String).toSet();
   CancelToken? _busy;
@@ -137,17 +170,30 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
     });
   }
 
+  late LocalRow? _resumeJob = widget.resumeJob;
+
+  String? get _scope => widget.experts.firstOrNull?['asset_scope'] as String?;
+
   Future<LocalRow?> _loadResumable() async {
-    final job = await widget.store.lastResumableCreatorAssetJob(widget.kind.name);
-    final scopedId = widget.scopedCreator?['id'] as String?;
-    if (job == null || scopedId == null) return job;
-    return creatorAssetSnapshotMatchesCreator(
-      job['source_snapshot'] as String?,
-      scopedId,
-      exactSingle: true,
-    )
-        ? job
-        : null;
+    final job = await resumableCreatorAsset(
+        widget.store, widget.kind, widget.scopedCreator?['id'] as String?);
+    if (job == null || !widget.matchKnowledgeSelection) return job;
+    return matchesKnowledgeSelection(job, widget.experts) ? job : null;
+  }
+
+  String _resumeTitle(LocalRow job) {
+    try {
+      final request = jsonDecode(job['request_payload'] as String? ?? '{}');
+      if (request is Map && request['title'] is String) {
+        final snapshot = jsonDecode(job['source_snapshot'] as String? ?? '[]');
+        final first = snapshot is List ? snapshot.firstOrNull : null;
+        final range = first is Map ? first['asset_scope'] : null;
+        return '「${request['title']}」${range == null ? '' : '（$range）'}';
+      }
+    } on FormatException {
+      // Generation will report an invalid checkpoint if the user proceeds.
+    }
+    return '上次的${widget.kind.label}';
   }
 
   @override
@@ -155,7 +201,21 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
     super.initState();
     _title.addListener(_onTitleChanged);
     _syncDefaultTitle();
-    _resumable = _loadResumable();
+    _resumable = _resumeJob == null && widget.available == null
+        ? _loadResumable()
+        : Future.value(_resumeJob);
+  }
+
+  Future<void> _changeRange() async {
+    final result = await pickAssetRange(context, widget.available!, _range);
+    if (!mounted || result == null) return;
+    setState(() {
+      _range = result;
+      _selected
+        ..clear()
+        ..addAll(result.sources.map((e) => e['id'] as String));
+      _syncDefaultTitle();
+    });
   }
 
   void _onTitleChanged() {
@@ -164,6 +224,13 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
   }
 
   String _defaultTitle() {
+    if (widget.available != null) {
+      final prefix = _range.label.startsWith('仅此方法 · ')
+          ? _range.label.substring('仅此方法 · '.length)
+          : _range.label.split(' · ').first;
+      final suffix = ['实战指南', '路线图', '助手'][widget.kind.index];
+      return '${String.fromCharCodes(prefix.runes.take(76))}$suffix';
+    }
     final scoped = widget.scopedCreator;
     final List<String> names;
     if (scoped != null) {
@@ -215,7 +282,7 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
 
   Future<void> _generate({LocalRow? retry}) async {
     if (_busy != null) return;
-    if (retry == null && widget.experts.isEmpty) {
+    if (retry == null && _range.sources.isEmpty) {
       final message = widget.scopedCreator != null
           ? '当前博主尚未完成知识蒸馏，请先在「博主作品」完成蒸馏。'
           : '当前还没有完成蒸馏的博主，请先完成博主蒸馏后再生成。';
@@ -239,11 +306,12 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
       return;
     }
     final token = CancelToken();
-    final experts = widget.experts
+    final experts = _range.sources
         .where((expert) => _selected.contains(expert['id']))
         .toList();
     setState(() {
       _busy = token;
+      _resumeJob = null;
       _status = retry?['stage'] == 'render'
           ? '正在继续生成文件…'
           : '正在准备生成${widget.kind.label}…';
@@ -255,6 +323,11 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
       _isReviewRejection = false;
       _logs.clear();
     });
+    void started(String name, List<Object?> ids) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      widget.onRunning?.call(name, ids, retry?['id'] as String?);
+    }
+
     File? pending;
     File? output;
     String? jobId;
@@ -270,6 +343,7 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
             .cast<Map<String, Object?>>();
         modelSnapshot = Map<String, Object>.from(
             jsonDecode(retry['model_snapshot'] as String) as Map);
+        started(title, versions.map((v) => v['expert_id']).toList());
         final id = retry['id'] as String;
         _appendLog('继续生成${widget.kind.label}「$title」…');
         await widget.store.resumeCreatorAssetJob(id, widget.kind.name);
@@ -305,6 +379,7 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
         }
       } else {
         title = inputTitle;
+        started(title, experts.map((e) => e['id']).toList());
         final names = experts.map((e) => '${e['name']}').join('、');
         _appendLog('开始生成${widget.kind.label}「$title」');
         _appendLog('来源博主（${experts.length} 位）：$names');
@@ -317,7 +392,12 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
             {
               'expert_id': expert['id'],
               'version': expert['version'],
-              'name': expert['name']
+              'name': expert['name'],
+              if (expert['asset_topics'] != null) 'asset_topics': expert['asset_topics'],
+              if (expert['asset_positions'] != null) ...{
+                'asset_positions': expert['asset_positions'],
+                'asset_scope': expert['asset_scope'],
+              },
             },
         ];
         jobId = await widget.store.beginCreatorAssetJob(
@@ -363,12 +443,17 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
           jobId: jobId);
       _appendLog('${widget.kind.label}生成完成。', isSuccess: true);
       if (mounted) {
-        Navigator.pop<LocalRow>(context, {
+        final result = <String, Object?>{
           'id': id,
           'kind': widget.kind.name,
           'title': title,
           'file_path': name,
-        });
+        };
+        if (widget.onDismiss != null) {
+          widget.onDismiss!(result);
+        } else {
+          Navigator.pop<LocalRow>(context, result);
+        }
       }
     } catch (error) {
       for (final file in [pending, output]) {
@@ -386,6 +471,7 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
       if (jobId != null) await widget.store.failCreatorJob(jobId, message);
       final rejected = error is CreatorAssetReviewRejected ? error : null;
       if (mounted) {
+        widget.onRunning?.call(null, [], null);
         final reviewRejection = rejected != null ||
             message.contains('内容不足') ||
             message.contains('证据不足') ||
@@ -407,7 +493,12 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
         setState(() {
           _busy = null;
           _status = null;
-          _resumable = _loadResumable();
+          if (_failed) {
+            _resumable = _failedJobId != null && widget.available != null
+                ? widget.store.lastResumableCreatorAssetJob(widget.kind.name,
+                    id: _failedJobId)
+                : _loadResumable();
+          }
         });
       }
     }
@@ -442,8 +533,8 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
     final frozen = <LocalRow>[];
     for (final version in versions) {
       final creatorId = version['expert_id'] as String;
-      final expert = await widget.store.publishedCreatorExpertVersion(
-          creatorId, version['version'] as int);
+      final expert = await widget.store
+          .publishedCreatorExpertVersion(creatorId, version['version'] as int);
       if (expert == null) {
         throw const CreatorWorkflowException('上次保存的博主内容已失效，请重新生成。');
       }
@@ -454,11 +545,25 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
               creatorWorkTitleMap(await widget.store.creatorWorks(creatorId)),
             )
           : rawEvidence;
-      frozen.add({
+      final hydrated = {
         ...expert,
         'evidence': evidence,
         if (version['name'] case final String name) 'name': name
-      });
+      };
+      final scoped = version.containsKey('asset_positions')
+          ? restrictKnowledge(
+              hydrated,
+              (version['asset_positions'] as List).cast<int>(),
+              version['asset_scope'] as String)
+          : hydrated;
+      if (version['asset_topics'] case final List topics) {
+        final methods = (jsonDecode(scoped['content'] as String) as Map)['methods'] as List;
+        if (topics.length != methods.length || topics.any((e) => e is! String)) {
+          throw const CreatorWorkflowException('上次保存的主题与方法不一致，请重新生成。');
+        }
+        scoped['asset_topics'] = topics.cast<String>();
+      }
+      frozen.add(scoped);
     }
     return frozen;
   }
@@ -665,8 +770,7 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
       if (_failureSuggestion case final suggestion?) suggestion,
       if (_isReviewRejection && _selected.length > 1)
         '当前勾选了 ${_selected.length} 位博主，如分属不同领域，建议点「修改参数」只保留同一主题的博主。',
-      if (_isReviewRejection)
-        '若该博主已同步作品偏少或偏短评，可先回「博主作品」同步更多含实操步骤/案例的作品并完成蒸馏。',
+      if (_isReviewRejection) '若该博主已同步作品偏少或偏短评，可先回「博主作品」同步更多含实操步骤/案例的作品并完成蒸馏。',
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -829,127 +933,169 @@ class _CreatorAssetDialogState extends ConsumerState<CreatorAssetDialog> {
     final kindLabel = widget.scopedCreator != null
         ? '博主${widget.kind.label}'
         : widget.kind.label;
+    final resume = _resumeJob;
     final title = running
         ? '正在生成$kindLabel'
         : _failed
             ? '生成失败'
-            : '生成$kindLabel';
+            : resume != null
+                ? '继续生成$kindLabel'
+                : '生成$kindLabel';
     final theme = roundtableDialogTheme(context);
-    void close() => Navigator.pop(context);
+    void close() {
+      if (widget.onDismiss != null) {
+        widget.onDismiss!(null);
+      } else {
+        Navigator.pop(context);
+      }
+    }
+
+    if (widget.available != null && !running && !_failed) {
+      return Theme(data: theme, child: _studioForm(close, resume));
+    }
     return Theme(
       data: theme,
       child: PopScope(
         canPop: !running,
         child: UiContentDialog(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              UiSheetHeader(
-                  showCloseTooltip: false,
-                  title: title,
-                  onClose: running ? null : close),
-              const Divider(height: 20),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (running) ...[
-                        Text(
-                          _status ?? '正在整理所选博主的作品…',
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: RoundtablePalette.ink,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                UiSheetHeader(
+                    showCloseTooltip: false,
+                    title: title,
+                    onClose: running ? null : close),
+                const Divider(height: 20),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (running) ...[
+                          Text(
+                            _status ?? '正在整理所选博主的作品…',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: RoundtablePalette.ink,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        const ClipRRect(
-                          borderRadius: BorderRadius.all(Radius.circular(999)),
-                          child: LinearProgressIndicator(minHeight: 5),
-                        ),
-                        if (_logs.isNotEmpty) ...[
-                          const SizedBox(height: 14),
-                          _workLogPanel(running: true),
-                        ],
-                      ] else if (!_failed) ...[
-                        _assetDetails(theme),
-                        const SizedBox(height: 16),
-                        _sources(theme),
-                        if (_error case final message?)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: Text(message,
-                                style:
-                                    TextStyle(color: theme.colorScheme.error)),
+                          const SizedBox(height: 10),
+                          const ClipRRect(
+                            borderRadius:
+                                BorderRadius.all(Radius.circular(999)),
+                            child: LinearProgressIndicator(minHeight: 5),
                           ),
-                      ] else ...[
-                        if (_error case final message?)
-                          _failureGuidancePanel(theme, message),
-                        if (_logs.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          _workLogPanel(running: false, collapsible: true),
+                          if (_logs.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            _workLogPanel(running: true),
+                          ],
+                        ] else if (resume != null) ...[
+                          Text(
+                              '将从上次保存的进度继续生成${_resumeTitle(resume)}，沿用原来的博主资料和模型。'),
+                        ] else if (!_failed) ...[
+                          _assetDetails(theme),
+                          const SizedBox(height: 16),
+                          if (_scope case final scope?)
+                            Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Text('生成范围 · $scope',
+                                    style: const TextStyle(
+                                        color: Color(0xFF84ECD2)))),
+                          _sources(theme),
+                          if (_error case final message?)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Text(message,
+                                  style: TextStyle(
+                                      color: theme.colorScheme.error)),
+                            ),
+                        ] else ...[
+                          if (_error case final message?)
+                            _failureGuidancePanel(theme, message),
+                          if (_logs.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            _workLogPanel(running: false, collapsible: true),
+                          ],
                         ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              const Divider(height: 20),
-              FutureBuilder<LocalRow?>(
-                future: _resumable,
-                builder: (context, snapshot) {
-                  final checkpoint = snapshot.data;
-                  final failedCheckpoint =
-                      checkpoint?['id'] == _failedJobId ? checkpoint : null;
-                  return Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (!running && _failed)
+                const Divider(height: 20),
+                FutureBuilder<LocalRow?>(
+                  future: _resumable,
+                  builder: (context, snapshot) {
+                    final checkpoint = snapshot.data;
+                    final failedCheckpoint =
+                        checkpoint?['id'] == _failedJobId ? checkpoint : null;
+                    return Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (!running && _failed)
+                          TextButton(
+                            style: roundtableTextControlStyle,
+                            onPressed: () => setState(() {
+                              _failed = false;
+                              _error = null;
+                            }),
+                            child: const Text('修改参数'),
+                          ),
+                        if (resume != null) ...[
+                          TextButton(
+                            style: roundtableTextControlStyle,
+                            onPressed: () => setState(() => _resumeJob = null),
+                            child: const Text('新建一份'),
+                          ),
+                          FilledButton(
+                            style: roundtableTextControlStyle,
+                            onPressed: () => _generate(retry: resume),
+                            child: const Text('继续生成'),
+                          ),
+                        ],
+                        if (resume == null &&
+                            !running &&
+                            !_failed &&
+                            checkpoint != null)
+                          TextButton(
+                            style: roundtableTextControlStyle,
+                            onPressed: () => _generate(retry: checkpoint),
+                            child: const Text('继续上次生成'),
+                          ),
+                        if (_failed)
+                          FilledButton(
+                            style: roundtableTextControlStyle,
+                            onPressed: () => _generate(retry: failedCheckpoint),
+                            child: const Text('重试'),
+                          ),
+                        if (resume == null && !running && !_failed)
+                          FilledButton(
+                            style: roundtableTextControlStyle,
+                            onPressed: () => _generate(),
+                            child: const Text('生成'),
+                          ),
                         TextButton(
                           style: roundtableTextControlStyle,
-                          onPressed: () => setState(() {
-                            _failed = false;
-                            _error = null;
-                          }),
-                          child: const Text('修改参数'),
+                          onPressed: running ? widget.minimize : close,
+                          child: Text(running && widget.onRunning != null
+                              ? '后台生成'
+                              : running || _failed
+                                  ? '完成'
+                                  : '取消'),
                         ),
-                      if (!running && !_failed && checkpoint != null)
-                        TextButton(
-                          style: roundtableTextControlStyle,
-                          onPressed: () => _generate(retry: checkpoint),
-                          child: const Text('继续上次生成'),
-                        ),
-                      if (_failed)
-                        FilledButton(
-                          style: roundtableTextControlStyle,
-                          onPressed: () => _generate(retry: failedCheckpoint),
-                          child: const Text('重试'),
-                        ),
-                      if (!running && !_failed)
-                        FilledButton(
-                          style: roundtableTextControlStyle,
-                          onPressed: () => _generate(),
-                          child: const Text('生成'),
-                        ),
-                      TextButton(
-                        style: roundtableTextControlStyle,
-                        onPressed: running ? null : close,
-                        child: Text(running || _failed ? '完成' : '取消'),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }

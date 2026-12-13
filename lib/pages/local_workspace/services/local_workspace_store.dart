@@ -516,6 +516,23 @@ class LocalWorkspaceStore {
   static const _resumableImport =
       "status IN ('paused', 'interrupted', 'failed')";
 
+  Future<List<LocalRow>> creatorSyncHistory(String id) => db.query(
+        'creator_jobs',
+        columns: [
+          'id',
+          'kind',
+          'status',
+          'updated',
+          'stage',
+          'error',
+          "json_extract(result_payload, '\$.sync_scope') AS scope",
+          "(SELECT count(*) FROM json_each(creator_jobs.result_payload, '\$.works')) AS work_total",
+        ],
+        where: "($_importScope) OR ($_syncCreatorScope)",
+        whereArgs: [id, id],
+        orderBy: 'created DESC, rowid DESC',
+      );
+
   Future<LocalRow?> lastResumableCreatorImport(String creatorId) async =>
       (await db.query('creator_jobs',
               where: '$_importScope AND $_resumableImport',
@@ -1221,14 +1238,38 @@ class LocalWorkspaceStore {
     if (changed != 1) throw StateError('任务已经结束，无法保存知识图谱进度。');
   }
 
-  Future<LocalRow?> lastResumableCreatorAssetJob(String kind) async =>
-      (await db.query('creator_jobs',
-              where: "kind = ? AND status IN ('failed', 'interrupted') "
-                  "AND (stage = 'generate_review' OR (stage IN ('review', 'render') "
-                  "AND json_type(result_payload, '\$.sections') = 'array'))",
-              whereArgs: ['asset-$kind'],
-              orderBy: 'updated DESC, rowid DESC',
-              limit: 1))
+  static const _recoverableAsset =
+      "status IN ('failed', 'interrupted') AND (stage = 'generate_review' OR "
+      "(stage IN ('review', 'render') AND json_type(result_payload, '\$.sections') = 'array'))";
+
+  // Avoid loading potentially large draft bodies until the user resumes a job.
+  Future<List<LocalRow>> resumableAssetHeaders() => db.query(
+        'creator_jobs',
+        columns: [
+          'id',
+          'kind',
+          'request_payload',
+          'source_snapshot',
+          'status',
+          'updated',
+        ],
+        where:
+            "kind IN ('asset-ebook','asset-web','asset-skill') AND $_recoverableAsset",
+        orderBy: 'updated DESC, rowid DESC',
+      );
+
+  Future<LocalRow?> lastResumableCreatorAssetJob(
+    String kind, {
+    String? id,
+  }) async =>
+      (await db.query(
+        'creator_jobs',
+        where:
+            "kind = ? AND $_recoverableAsset${id == null ? '' : ' AND id = ?'}",
+        whereArgs: ['asset-$kind', if (id != null) id],
+        orderBy: 'updated DESC, rowid DESC',
+        limit: 1,
+      ))
           .firstOrNull;
 
   Future<void> resumeCreatorAssetJob(String id, String kind) async {

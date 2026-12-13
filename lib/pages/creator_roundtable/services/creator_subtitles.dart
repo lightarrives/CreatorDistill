@@ -3,6 +3,11 @@ const maxCreatorSubtitleBytes = _maxCaptionBytes;
 
 typedef CreatorSubtitle = ({int startMs, int endMs, String text});
 
+// A silent recording can cause Whisper to repeat its initial language hint.
+bool isCreatorPromptEcho(String text) => RegExp(
+      r'^(?:以下是普通[话話]的句子[，,。.]?)?(?:[请請]使用[简簡][体體]中文[输輸]出)[。.!！]?$',
+    ).hasMatch(text.replaceAll(RegExp(r'\s+'), ''));
+
 final _timing = RegExp(
   r'^((?:\d{1,4}:)?\d{2}:\d{2}[.,]\d{3})[ \t]+-->[ \t]+'
   r'((?:\d{1,4}:)?\d{2}:\d{2}[.,]\d{3})(?:[ \t]+.*)?$',

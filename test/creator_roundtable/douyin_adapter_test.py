@@ -35,6 +35,18 @@ class DouyinAdapterTest(unittest.IsolatedAsyncioTestCase):
             def __init__(self, _):
                 pass
 
+            async def fetch_one_video(self, work_id):
+                return Response({"aweme_detail": fixture.posts[0]})
+
+            async def fetch_post_comment(self, work_id, cursor, page_counts, max_counts):
+                yield Response({"status_code": 0, "cursor": cursor+20, "has_more": 1,
+                                "comments": [
+                                    {"aweme_id": work_id, "cid":"1", "user":{"nickname":"private"},
+                                     "text":"留言", "digg_count":0},
+                                    {"aweme_id": "other", "cid":"2", "text":"跨视频"},
+                                    {"cid":"3","text":""}
+                                ]})
+
             async def fetch_user_profile(self, author_id):
                 fixture.profile_requests.append(author_id)
                 return Response({"user": {"sec_uid": author_id, "nickname": "演示博主",
@@ -68,6 +80,24 @@ class DouyinAdapterTest(unittest.IsolatedAsyncioTestCase):
         delay_patch = patch.object(APP, "_PAGE_RETRY_DELAY", 0)
         delay_patch.start()
         self.addCleanup(delay_patch.stop)
+
+    async def test_video_only_does_not_fetch_author_pages(self):
+        work = self.posts[0]
+        work["author"]["nickname"] = "测试"
+        with patch.object(APP, "resolve_douyin_target", return_value=("work", work["aweme_id"])):
+            result = await APP.run({"cookie": "synthetic", "url": "fixture", "video_only": True})
+        self.assertEqual(result["author"]["name"], "测试")
+        self.assertEqual(result["work"]["id"], work["aweme_id"])
+        self.assertEqual(self.page_requests, [])
+        self.assertEqual(self.profile_requests, [])
+
+    async def test_comment_projection_and_unknown_counts(self):
+        work = self.posts[0]
+        work["statistics"] = {"digg_count": 0, "share_count": 3}
+        row = APP.work_data(work, "author")
+        self.assertEqual((row["likes"], row["comments"], row["shares"]), (0,None,3))
+        result = await APP.run({"cookie":"synthetic", "comments_for":work["aweme_id"],"cursor":20})
+        self.assertEqual(result, {"items":[{"id":"1","text":"留言","likes":0}], "next_cursor":40})
 
     async def page(self, cursor):
         return await APP.run({"cookie": "synthetic", "author_id": "author", "cursor": cursor})

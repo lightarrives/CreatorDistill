@@ -86,8 +86,8 @@ class _RoundtableMediaStoragePanelState
         actions: [
           TextButton(
             key: const ValueKey('roundtable-media-migration-cancel'),
-            onPressed: () => Navigator.of(dialogContext)
-                .pop(_MediaMigrationChoice.cancel),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_MediaMigrationChoice.cancel),
             child: const Text('取消'),
           ),
           OutlinedButton(
@@ -98,8 +98,8 @@ class _RoundtableMediaStoragePanelState
           ),
           FilledButton(
             key: const ValueKey('roundtable-media-migration-confirm'),
-            onPressed: () => Navigator.of(dialogContext)
-                .pop(_MediaMigrationChoice.migrate),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_MediaMigrationChoice.migrate),
             child: const Text('全部迁移'),
           ),
         ],
@@ -288,22 +288,26 @@ class _RoundtableMediaStoragePanelState
         ),
       ),
       data: (storage) => SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+        padding: const EdgeInsets.fromLTRB(30, 26, 30, 32),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
+            constraints: const BoxConstraints(maxWidth: 900),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
                   '媒体存储位置',
                   style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
                     color: scheme.onSurface,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 4),
+                Text('选择保存博主视频、音频和图片的文件夹。',
+                    style: TextStyle(
+                        color: scheme.onSurfaceVariant, fontSize: 13)),
+                const SizedBox(height: 20),
                 Container(
                   key: const ValueKey('roundtable-media-storage-card'),
                   padding: const EdgeInsets.all(18),
@@ -321,8 +325,7 @@ class _RoundtableMediaStoragePanelState
                             width: 34,
                             height: 34,
                             decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHighest
-                                  .withValues(alpha: 0.55),
+                              color: scheme.primaryContainer,
                               borderRadius: BorderRadius.circular(9),
                               border: Border.all(color: borderColor),
                             ),
@@ -342,7 +345,7 @@ class _RoundtableMediaStoragePanelState
                                   children: [
                                     Flexible(
                                       child: Text(
-                                        '博主媒体存储目录',
+                                        '当前文件夹',
                                         style: TextStyle(
                                           fontSize: 14,
                                           fontWeight: FontWeight.w700,
@@ -384,7 +387,7 @@ class _RoundtableMediaStoragePanelState
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  '存放博主作品音视频与图片，修改后旧文件仍可正常读取。',
+                                  '更换位置时，可以选择是否迁移已有文件。',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: scheme.onSurfaceVariant,
@@ -403,8 +406,7 @@ class _RoundtableMediaStoragePanelState
                           vertical: 11,
                         ),
                         decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest
-                              .withValues(alpha: 0.42),
+                          color: scheme.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: borderColor),
                         ),
@@ -468,7 +470,7 @@ class _RoundtableMediaStoragePanelState
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          OutlinedButton.icon(
+                          FilledButton.icon(
                             key: const ValueKey(
                               'roundtable-media-storage-pick',
                             ),
@@ -498,9 +500,8 @@ class _RoundtableMediaStoragePanelState
                               key: const ValueKey(
                                 'roundtable-media-storage-reset',
                               ),
-                              onPressed: _busy
-                                  ? null
-                                  : () => _resetToDefault(storage),
+                              onPressed:
+                                  _busy ? null : () => _resetToDefault(storage),
                               child: const Text('恢复默认'),
                             ),
                         ],

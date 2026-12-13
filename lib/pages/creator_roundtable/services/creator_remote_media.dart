@@ -79,6 +79,30 @@ class CreatorRemoteMedia {
         'zjcdn.com',
       ].any((domain) => uri.host == domain || uri.host.endsWith('.$domain'));
 
+  /// Standalone video analysis uses the same redirect, host and file checks
+  /// as creator archives but never inserts a creator or a work.
+  Future<void> downloadVideo(
+      String url, File target, CancelToken cancel) async {
+    await target.parent.create(recursive: true);
+    final temp = File('${target.path}.part');
+    try {
+      await _read(
+          Uri.parse(url), null, cancel, (stream) => _writeVideo(stream, temp));
+      if (cancel.isCancelled) throw cancel.cancelError!;
+      await temp.rename(target.path);
+    } finally {
+      if (await temp.exists()) await temp.delete();
+    }
+  }
+
+  Future<List<CreatorSubtitle>> readSubtitles(String url, CancelToken cancel) =>
+      _read(
+          Uri.parse(url),
+          maxCreatorSubtitleBytes,
+          cancel,
+          (stream) async =>
+              parseCreatorSubtitles(await utf8.decoder.bind(stream).join()));
+
   Future<CreatorMediaReport> archive({
     required LocalWorkspaceStore store,
     required String creatorId,
@@ -150,12 +174,7 @@ class CreatorRemoteMedia {
       if (transcript.isEmpty && subtitle is String && subtitle.isNotEmpty) {
         performedNetworkRead = true;
         try {
-          final cues =
-              await _read(Uri.parse(subtitle), maxCreatorSubtitleBytes, cancel,
-                  (stream) async {
-            return parseCreatorSubtitles(
-                await utf8.decoder.bind(stream).join());
-          });
+          final cues = await readSubtitles(subtitle, cancel);
           if (cancel.isCancelled) break;
           await store.saveCreatorTranscript(
             workId: workId,

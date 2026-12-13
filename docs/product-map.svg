@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 548" width="1200" height="548" role="img" aria-labelledby="title desc">
+  <title id="title">博主蒸馏 · 产品流程</title>
+  <desc id="desc">圆桌从导入博主到提问和回看来源，知识资产从浏览图谱到选择方法和生成文件，视频解析从粘贴链接到拆解并导出素材。</desc>
+  <style>
+    text {font-family:"PingFang SC","Microsoft YaHei",sans-serif;fill:#f3f5f7;font-size:21px;font-weight:600}
+    .head {font-size:29px}
+    .muted {font-size:17px;fill:#b2bcc8;font-weight:400}
+    .tab {fill:#88f6db;font-size:23px}
+    .line {fill:none;stroke:#88f6db;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+  </style>
+  <defs>
+    <g id="lane">
+      <rect width="1128" height="128" rx="18" fill="#22252b" stroke="#353a41"/>
+      <path d="M206 28v72" stroke="#40464e"/>
+      <path d="M459 64h31m-7-7 7 7-7 7m268-7h31m-7-7 7 7-7 7" class="line"/>
+    </g>
+  </defs>
+  <rect width="1200" height="548" rx="24" fill="#15171b"/>
+  <text x="40" y="59" class="head">博主蒸馏 · 产品流程</text>
+  <g transform="translate(36 92)">
+    <use href="#lane"/>
+    <g class="line" transform="translate(25 47)">
+      <circle cx="12" cy="10" r="6"/><path d="M1 29a11 10 0 0 1 22 0H1m22-24a6 6 0 0 1 0 11m4 4q6 2 6 9h-5"/>
+    </g>
+    <text x="75" y="72" class="tab">博主圆桌</text>
+    <text x="242" y="57">导入博主</text><text x="242" y="88" class="muted">授权、归档与蒸馏</text>
+    <text x="534" y="57">选择回答者</text><text x="534" y="88" class="muted">向多位专家提同一个问题</text>
+    <text x="826" y="57">对照回答</text><text x="826" y="88" class="muted">点引用回看原片和逐字稿</text>
+  </g>
+  <g transform="translate(36 238)">
+    <use href="#lane"/>
+    <g class="line" transform="translate(25 47)">
+      <circle cx="17" cy="6" r="5"/><circle cx="6" cy="26" r="5"/><circle cx="28" cy="26" r="5"/>
+      <path d="M14 11 8 21m12-10 6 10m-15 5h12"/>
+    </g>
+    <text x="75" y="72" class="tab">知识资产</text>
+    <text x="242" y="57">浏览图谱</text><text x="242" y="88" class="muted">按博主、主题查找方法</text>
+    <text x="534" y="57">选择生成范围</text><text x="534" y="88" class="muted">全部、多个主题或单条方法</text>
+    <text x="826" y="57">生成文件</text><text x="826" y="88" class="muted">电子书、网页或技能包</text>
+  </g>
+  <g transform="translate(36 384)">
+    <use href="#lane"/>
+    <g class="line" transform="translate(25 47)">
+      <rect x="1" y="5" width="32" height="24" rx="6"/><path d="m14 12 8 5-8 5z"/>
+    </g>
+    <text x="75" y="72" class="tab">视频解析</text>
+    <text x="242" y="57">粘贴视频链接</text><text x="242" y="88" class="muted">单条或批量，无需添加博主</text>
+    <text x="534" y="57">对照视频拆解</text><text x="534" y="88" class="muted">逐字稿、片段与评论洞察</text>
+    <text x="826" y="57">导出素材</text><text x="826" y="88" class="muted">原片、音轨或文本</text>
+  </g>
+</svg>

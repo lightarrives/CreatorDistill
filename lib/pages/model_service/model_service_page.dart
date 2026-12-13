@@ -2,13 +2,18 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:go_router/go_router.dart';
+import 'package:zhiban_ui/themes/app_theme.dart';
+
 import 'package:creator_roundtable/config/color_config.dart';
+import 'package:creator_roundtable/routes/route_paths.dart';
 import 'package:zhiban_ui/utils/platform_utils.dart';
 import 'package:zhiban_ui/widgets/ui_dropdown_menu.dart';
 import 'package:zhiban_ui/widgets/ui_field_style.dart';
 import 'package:creator_roundtable/widgets/ui/ui_page_bar.dart';
 import 'package:zhiban_ui/widgets/ui_search_field.dart';
 
+import '../creator_roundtable/creator_roundtable_style.dart';
 import 'model_service_constants.dart';
 import 'models/ai_provider_config.dart';
 import 'models/roundtable_default_models.dart';
@@ -97,17 +102,16 @@ class ModelServicePage extends ConsumerWidget {
         catalog: catalog,
         allowedCatalogIds: allowedSet,
       );
-      final defaultSetCount =
-          (distillResolved != null ? 1 : 0) + (portraitResolved != null ? 1 : 0);
+      final defaultSetCount = (distillResolved != null ? 1 : 0) +
+          (portraitResolved != null ? 1 : 0);
 
+      final inherited = Theme.of(context);
+      final theme = inherited.brightness == Brightness.dark
+          ? applyRoundtableTheme(inherited)
+          : applyRoundtableTheme(AppTheme.dark());
       final page = Scaffold(
-        backgroundColor: ColorConfig.pageBackground,
-        appBar: _buildRoundtableAppBar(
-          context,
-          enabledCount: enabledCount,
-          totalCount: rows.isEmpty ? kRoundtableAllowedCatalogIds.length : rows.length,
-          defaultSetCount: defaultSetCount,
-        ),
+        backgroundColor: RoundtablePalette.canvas,
+        appBar: _buildRoundtableAppBar(context, enabledCount),
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -125,7 +129,8 @@ class ModelServicePage extends ConsumerWidget {
                               activeSelection,
                               roundtableMode: true,
                               onOpenDefaultModels: () => selectNext(
-                                const ModelServiceSelection.roundtableDefaults(),
+                                const ModelServiceSelection
+                                    .roundtableDefaults(),
                               ),
                               onMaterialized: (id) =>
                                   selectNext(ModelServiceSelection.local(id)),
@@ -154,7 +159,7 @@ class ModelServicePage extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SizedBox(
-                    width: 260,
+                    width: 232,
                     child: _RoundtableModelServiceSidebar(
                       rows: rows,
                       catalog: asyncCatalog,
@@ -174,7 +179,22 @@ class ModelServicePage extends ConsumerWidget {
           ),
         ),
       );
-      return ModelServicePageTheme(child: page);
+      return Theme(
+        data: theme.copyWith(
+          // UiSwitch and the service links still read primaryColor directly.
+          primaryColor: RoundtablePalette.accent,
+          appBarTheme: theme.appBarTheme.copyWith(
+            centerTitle: false,
+            backgroundColor: RoundtablePalette.canvas,
+            surfaceTintColor: Colors.transparent,
+            shape:
+                const Border(bottom: BorderSide(color: RoundtablePalette.line)),
+          ),
+          dividerColor: RoundtablePalette.line,
+          iconTheme: const IconThemeData(color: RoundtablePalette.secondary),
+        ),
+        child: page,
+      );
     }
 
     final page = Scaffold(
@@ -226,86 +246,56 @@ List<ProviderRow> _filterRoundtableRows(List<ProviderRow> rows) {
 }
 
 PreferredSizeWidget _buildRoundtableAppBar(
-  BuildContext context, {
-  required int enabledCount,
-  required int totalCount,
-  required int defaultSetCount,
-}) {
-  final scheme = Theme.of(context).colorScheme;
-  final showSummary =
-      MediaQuery.sizeOf(context).width >= (PlatformUtils.isWindows ? 680 : 520);
+    BuildContext context, int enabledCount) {
+  // Keep the macOS window buttons clear without a second empty title bar.
+  final inset = PlatformUtils.isMacOS ? 84.0 : 12.0;
   return UiPageBar(
-    titleWidget: Row(
+    leadingWidth: inset + 108,
+    leading: Padding(
+      padding: EdgeInsets.only(left: inset),
+      child: Center(
+        child: TextButton.icon(
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go(RoutePaths.roundtable);
+            }
+          },
+          style: TextButton.styleFrom(
+            foregroundColor: RoundtablePalette.secondary,
+            backgroundColor: Colors.transparent,
+            side: BorderSide.none,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ),
+          icon: const Icon(CupertinoIcons.chevron_left, size: 16),
+          label: const Text('博主圆桌', style: TextStyle(fontSize: 14)),
+        ),
+      ),
+    ),
+    titleWidget: const Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          '配置',
-          style: TextStyle(
-            fontSize: 15.5,
-            fontWeight: FontWeight.w700,
-            color: scheme.onSurface,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: 0.55),
-            ),
-          ),
-          child: Text(
-            '博主圆桌',
+        Padding(
+            padding: EdgeInsets.only(right: 14),
+            child: Text('/',
+                style:
+                    TextStyle(fontSize: 15, color: RoundtablePalette.muted))),
+        Text('配置',
             style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: RoundtablePalette.ink)),
       ],
     ),
     actions: [
-      if (showSummary)
+      if (MediaQuery.sizeOf(context).width >=
+          (PlatformUtils.isWindows ? 680 : 520))
         Padding(
-          padding: const EdgeInsets.only(right: 10),
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: enabledCount > 0
-                          ? const Color(0xFF12B76A)
-                          : scheme.onSurfaceVariant.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '已启用 $enabledCount/$totalCount 服务商 · 默认模型 $defaultSetCount/2',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          padding: const EdgeInsets.only(right: 24),
+          child: Text('已启用 $enabledCount 个服务商',
+              style: const TextStyle(
+                  fontSize: 12, color: RoundtablePalette.muted)),
         ),
     ],
   );
@@ -392,10 +382,8 @@ class ModelServicePageTheme extends StatelessWidget {
         );
       }),
     );
-    final textStyle =
-        (theme.textButtonTheme.style ?? const ButtonStyle()).copyWith(
-      foregroundColor: foregroundColor()
-    );
+    final textStyle = (theme.textButtonTheme.style ?? const ButtonStyle())
+        .copyWith(foregroundColor: foregroundColor());
 
     return Theme(
       data: theme.copyWith(
@@ -449,17 +437,10 @@ class _ModelServiceProviderListPaneState
   String _query = '';
   _ProviderFilter _filter = _ProviderFilter.all;
 
-  Widget _buildDragProxy(
-    Widget child,
-    int index,
-    Animation<double> animation
-  ) {
+  Widget _buildDragProxy(Widget child, int index, Animation<double> animation) {
     assert(index >= 0);
     assert(animation.value >= 0 && animation.value <= 1);
-    return Material(
-      type: MaterialType.transparency,
-      child: child
-    );
+    return Material(type: MaterialType.transparency, child: child);
   }
 
   bool _matchesFilter(bool enabled) {
@@ -477,10 +458,9 @@ class _ModelServiceProviderListPaneState
   Future<void> _addCustomProvider() async {
     final input = await showAddProviderDialog(context);
     if (input == null) return;
-    final created = await ref.read(modelProvidersProvider.notifier).addProvider(
-          name: input.name,
-          baseUrl: input.baseUrl
-        );
+    final created = await ref
+        .read(modelProvidersProvider.notifier)
+        .addProvider(name: input.name, baseUrl: input.baseUrl);
     widget.onSelect(ModelServiceSelection.local(created.id));
   }
 
@@ -552,11 +532,7 @@ class _ModelServiceProviderListPaneState
                   query.isEmpty &&
                   _filter == _ProviderFilter.all;
 
-              Widget tile(
-                int index,
-                ProviderRow row, {
-                Widget? dragHandle
-              }) =>
+              Widget tile(int index, ProviderRow row, {Widget? dragHandle}) =>
                   ProviderListTile(
                     key: ValueKey(row.key),
                     name: row.name,
@@ -663,6 +639,33 @@ class _EmptyDetailPlaceholder extends StatelessWidget {
   }
 }
 
+bool _showValueBadge(ProviderRow row) =>
+    (row.provider?.catalogId ?? row.catalogEntry?.id) == 'beebridge';
+
+class _ValueBadge extends StatelessWidget {
+  const _ValueBadge();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0xFF463B24),
+          border: Border.all(color: const Color(0xFF846B36), width: 0.7),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: const Text(
+          '高性价比',
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 10,
+            height: 1.15,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFFFFDF94),
+          ),
+        ),
+      );
+}
+
 /// 博主圆桌限定侧栏：展示蜂桥、深度求索、火山引擎与阿里云百炼服务商，
 /// 下方提供 Cherry Studio 风格的「默认模型」入口，无自定义添加服务商入口。
 class _RoundtableModelServiceSidebar extends StatelessWidget {
@@ -688,481 +691,150 @@ class _RoundtableModelServiceSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final borderColor = scheme.outlineVariant.withValues(alpha: 0.5);
+    Widget heading(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          child: Text(text,
+              style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: RoundtablePalette.muted)),
+        );
 
-    return ColoredBox(
-      color: scheme.surfaceContainerHighest.withValues(alpha: 0.18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: catalog.when(
-              loading: () => const Center(child: CupertinoActivityIndicator()),
-              error: (error, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text('目录加载失败：$error'),
-                ),
-              ),
-              data: (_) => ListView(
-                padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                    child: Row(
-                      children: [
-                        Text(
-                          '模型服务商',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurfaceVariant,
+    Widget item({
+      required String key,
+      required String title,
+      required Widget icon,
+      required bool selected,
+      required ModelServiceSelection selection,
+      String? subtitle,
+      String? status,
+      bool enabled = false,
+      bool showValueBadge = false,
+    }) {
+      final color =
+          selected ? RoundtablePalette.selectedInk : RoundtablePalette.ink;
+      final name = Text(title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              color: color, fontSize: 14, fontWeight: FontWeight.w600));
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Material(
+          color: selected ? RoundtablePalette.soft : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            key: ValueKey(key),
+            onTap: () => onSelect(selection),
+            borderRadius: BorderRadius.circular(10),
+            hoverColor: RoundtablePalette.ink.withValues(alpha: 0.05),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(children: [
+                IconTheme(
+                    data: IconThemeData(
+                        color: selected ? color : RoundtablePalette.secondary,
+                        size: 18),
+                    child: icon),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      if (showValueBadge)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              name,
+                              const SizedBox(width: 6),
+                              const _ValueBadge(),
+                            ]),
                           ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '${rows.length} 个可用',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
+                        )
+                      else
+                        name,
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 3),
+                        Text(subtitle,
+                            style: const TextStyle(
+                                color: RoundtablePalette.muted, fontSize: 12)),
                       ],
-                    ),
-                  ),
-                  for (final (index, row) in rows.indexed)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: _RoundtableProviderNavTile(
-                        key: ValueKey('roundtable-provider-tile-${row.key}'),
-                        row: row,
-                        selected: !defaultsSelected &&
-                            !mediaStorageSelected &&
-                            index == activeIndex,
-                        onTap: () => onSelect(_selectionForProviderRow(row)),
-                      ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Divider(height: 1, color: borderColor),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                    child: Row(
-                      children: [
-                        Text(
-                          '圆桌配置',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '可选',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  _RoundtableDefaultsNavTile(
-                    key: const ValueKey('roundtable-defaults-nav-tile'),
-                    selected: defaultsSelected,
-                    defaultSetCount: defaultSetCount,
-                    onTap: () => onSelect(
-                      const ModelServiceSelection.roundtableDefaults(),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  _RoundtableMediaStorageNavTile(
-                    key: const ValueKey('roundtable-media-storage-nav-tile'),
-                    selected: mediaStorageSelected,
-                    isCustom: mediaStorageCustom,
-                    onTap: () => onSelect(
-                      const ModelServiceSelection.roundtableMediaStorage(),
-                    ),
-                  ),
-                ],
-              ),
+                    ])),
+                if (enabled)
+                  const Tooltip(
+                      message: '已启用',
+                      child: Icon(Icons.circle,
+                          size: 7,
+                          color: RoundtablePalette.accent,
+                          semanticLabel: '已启用')),
+                if (status != null)
+                  Text(status,
+                      style: const TextStyle(
+                          fontSize: 12, color: RoundtablePalette.muted)),
+              ]),
             ),
           ),
+        ),
+      );
+    }
+
+    return ColoredBox(
+      color: RoundtablePalette.inputFill,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 26, 12, 18),
+        children: [
+          heading('模型服务商'),
+          ...catalog.when<List<Widget>>(
+            loading: () => const [Center(child: CupertinoActivityIndicator())],
+            error: (error, _) => [Text('目录加载失败：$error')],
+            data: (_) => [
+              for (final (index, row) in rows.indexed)
+                item(
+                  key: 'roundtable-provider-tile-${row.key}',
+                  title: row.name,
+                  showValueBadge: _showValueBadge(row),
+                  subtitle: '${row.provider?.models.length ?? 0} 个模型',
+                  enabled: row.enabled,
+                  selected: index == activeIndex,
+                  selection: _selectionForProviderRow(row),
+                  icon: Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: RoundtablePalette.ink,
+                        borderRadius: BorderRadius.circular(8)),
+                    child: ProviderIcon(
+                        iconAssetPath: row.iconAssetPath,
+                        name: row.name,
+                        size: 22),
+                  ),
+                ),
+            ],
+          ),
+          const Padding(
+              padding: EdgeInsets.fromLTRB(12, 14, 12, 22),
+              child: Divider(height: 1, color: RoundtablePalette.line)),
+          heading('通用设置'),
+          item(
+            key: 'roundtable-defaults-nav-tile',
+            title: '默认模型',
+            icon: const Icon(CupertinoIcons.sparkles),
+            status: '$defaultSetCount/2',
+            selected: defaultsSelected,
+            selection: const ModelServiceSelection.roundtableDefaults(),
+          ),
+          item(
+            key: 'roundtable-media-storage-nav-tile',
+            title: '媒体存储位置',
+            icon: const Icon(CupertinoIcons.folder),
+            status: mediaStorageCustom ? '自定义' : '默认',
+            selected: mediaStorageSelected,
+            selection: const ModelServiceSelection.roundtableMediaStorage(),
+          ),
         ],
-      ),
-    );
-  }
-}
-
-class _RoundtableProviderNavTile extends StatefulWidget {
-  const _RoundtableProviderNavTile({
-    super.key,
-    required this.row,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final ProviderRow row;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_RoundtableProviderNavTile> createState() =>
-      _RoundtableProviderNavTileState();
-}
-
-class _RoundtableProviderNavTileState
-    extends State<_RoundtableProviderNavTile> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final modelCount = widget.row.provider?.models.length ?? 0;
-    final bg = widget.selected
-        ? scheme.surfaceContainerHighest.withValues(alpha: 0.78)
-        : _hovered
-            ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
-            : Colors.transparent;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: ProviderIcon(
-                  iconAssetPath: widget.row.iconAssetPath,
-                  name: widget.row.name,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.row.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '$modelCount 个模型',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              _StatusPill(enabled: widget.row.enabled),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RoundtableDefaultsNavTile extends StatefulWidget {
-  const _RoundtableDefaultsNavTile({
-    super.key,
-    required this.selected,
-    required this.defaultSetCount,
-    required this.onTap,
-  });
-
-  final bool selected;
-  final int defaultSetCount;
-  final VoidCallback onTap;
-
-  @override
-  State<_RoundtableDefaultsNavTile> createState() =>
-      _RoundtableDefaultsNavTileState();
-}
-
-class _RoundtableDefaultsNavTileState
-    extends State<_RoundtableDefaultsNavTile> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final accent = Theme.of(context).primaryColor;
-    final bg = widget.selected
-        ? scheme.surfaceContainerHighest.withValues(alpha: 0.78)
-        : _hovered
-            ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
-            : Colors.transparent;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: Icon(CupertinoIcons.sparkles, size: 16, color: accent),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '默认模型',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '蒸馏 · 圆桌形象',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: widget.defaultSetCount > 0
-                      ? accent.withValues(alpha: 0.12)
-                      : scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: widget.defaultSetCount > 0
-                        ? accent.withValues(alpha: 0.28)
-                        : scheme.outlineVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-                child: Text(
-                  '${widget.defaultSetCount}/2',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: widget.defaultSetCount > 0
-                        ? accent
-                        : scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RoundtableMediaStorageNavTile extends StatefulWidget {
-  const _RoundtableMediaStorageNavTile({
-    super.key,
-    required this.selected,
-    required this.isCustom,
-    required this.onTap,
-  });
-
-  final bool selected;
-  final bool isCustom;
-  final VoidCallback onTap;
-
-  @override
-  State<_RoundtableMediaStorageNavTile> createState() =>
-      _RoundtableMediaStorageNavTileState();
-}
-
-class _RoundtableMediaStorageNavTileState
-    extends State<_RoundtableMediaStorageNavTile> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final accent = Theme.of(context).primaryColor;
-    final bg = widget.selected
-        ? scheme.surfaceContainerHighest.withValues(alpha: 0.78)
-        : _hovered
-            ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
-            : Colors.transparent;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: Icon(CupertinoIcons.folder, size: 16, color: accent),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '媒体存储位置',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '作品音视频与图片',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: widget.isCustom
-                      ? accent.withValues(alpha: 0.12)
-                      : scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: widget.isCustom
-                        ? accent.withValues(alpha: 0.28)
-                        : scheme.outlineVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-                child: Text(
-                  widget.isCustom ? '自定义' : '默认',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: widget.isCustom ? accent : scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.enabled});
-
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    const onColor = Color(0xFF12B76A);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: enabled
-            ? onColor.withValues(alpha: 0.14)
-            : scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: enabled
-              ? onColor.withValues(alpha: 0.30)
-              : scheme.outlineVariant.withValues(alpha: 0.5),
-        ),
-      ),
-      child: Text(
-        enabled ? 'ON' : 'OFF',
-        style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          color: enabled ? onColor : scheme.onSurfaceVariant,
-        ),
       ),
     );
   }
@@ -1214,7 +886,9 @@ class _RoundtableCompactNavBar extends StatelessWidget {
                   : scheme.outlineVariant.withValues(alpha: 0.5),
             ),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: child is Row ? child.children : [child]),
+          child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: child is Row ? child.children : [child]),
         ),
       );
     }
@@ -1251,6 +925,10 @@ class _RoundtableCompactNavBar extends StatelessWidget {
                           : scheme.onSurface,
                     ),
                   ),
+                  if (_showValueBadge(row)) ...[
+                    const SizedBox(width: 6),
+                    const _ValueBadge(),
+                  ],
                 ],
               ),
             ),

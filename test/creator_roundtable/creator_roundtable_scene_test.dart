@@ -1,12 +1,8 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:creator_roundtable/config/client_assets.dart';
 import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_scene.dart';
+import 'package:creator_roundtable/pages/creator_roundtable/studio_scene.dart';
 
 void main() {
   test('八个稳定席位的名牌与人物完整位于场景内，桌子随人数分档', () {
@@ -220,134 +216,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  // Explicit opt-in uses the user-supplied fictional portraits only in QA.
-  testWidgets('本机摄影素材渲染验收', (tester) async {
-    final source = Platform.environment['ROUNDTABLE_VISUAL_SOURCE'];
-    final fixtureRoot = await tester
-        .runAsync(() => Directory.systemTemp.createTemp('roundtable-people-'));
-    addTearDown(() => fixtureRoot!.delete(recursive: true));
-    await tester.runAsync(() async {
-      final font = FontLoader('RoundtablePreview')
-        ..addFont(File(
-                '../zhiban-ui/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf')
-            .readAsBytes()
-            .then((bytes) => ByteData.sublistView(bytes)));
-      await font.load();
-      final cupertino = FontLoader('packages/cupertino_icons/CupertinoIcons')
-        ..addFont(rootBundle
-            .load('packages/cupertino_icons/assets/CupertinoIcons.ttf'));
-      await cupertino.load();
-    });
+  testWidgets('圆桌根据入座人数选择桌面，切换布局后保留全部名牌', (tester) async {
     final previous = ClientAssets.packageName;
     ClientAssets.packageName = null;
     addTearDown(() => ClientAssets.packageName = previous);
-    tester.view.physicalSize = const Size(1280, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final files = <File>[];
-    // Match the transparent-margin trimming done by the production portrait service.
-    for (final (index, view)
-        in ['0-0', '1-1', '2-1', '2-0', '1-0', '0-2', '2-2', '1-3'].indexed) {
-      final file = await tester.runAsync(() => _previewCutout(
-          File('$source/assets/original/person-$view.webp'),
-          File('${fixtureRoot!.path}/$index.png'),
-          mirror: index == 2 || index == 6));
-      files.add(file!);
-    }
-    final boundary = GlobalKey();
-    for (final count in [3, 6, 8]) {
+    for (final (count, desk) in [(3, 3), (4, 5), (5, 5), (6, 8), (8, 8)]) {
       await tester.pumpWidget(MaterialApp(
-        theme: ThemeData(fontFamily: 'RoundtablePreview'),
-        home: RepaintBoundary(
-          key: boundary,
-          child: ColoredBox(
-            color: const Color(0xff172024),
-            child: Center(
-              child: SizedBox(
-                width: 1200,
-                height: 750,
-                child: CreatorRoundtableScene(
-                  portraits: {
-                    for (var i = 0; i < count; i++) i: Future.value(files[i])
-                  },
-                  badges: {
-                    for (var i = 0; i < count; i++)
-                      i: Material(
-                        color: const Color(0xff263b42),
-                        borderRadius: BorderRadius.circular(12),
-                        child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
-                            child: Text('专家 ${i + 1}',
-                                style: const TextStyle(color: Colors.white))),
-                      )
-                  },
-                ),
-              ),
-            ),
-          ),
+        home: StudioScene(
+          portraits: {for (var i = 0; i < count; i++) i: null},
+          badges: {for (var i = 0; i < count; i++) i: Text('席位 $i')},
         ),
       ));
-      await tester.runAsync(() async {
-        final context = boundary.currentContext!;
-        await Future.wait([
-          for (final file in files) precacheImage(FileImage(file), context),
-          precacheImage(
-              const AssetImage('assets/images/creator_roundtable_room.png'),
-              context),
-          precacheImage(
-            AssetImage('assets/images/creator_roundtable_table_'
-                '${RoundtableGeometry(count).tier}.png'),
-            context,
-          ),
-        ]);
-      });
       await tester.pumpAndSettle();
-      await tester.runAsync(() async {
-        final render = boundary.currentContext!.findRenderObject()!
-            as RenderRepaintBoundary;
-        final image = await render.toImage();
-        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        await File('/tmp/roundtable-flutter-v1/scene-$count.png')
-            .writeAsBytes(bytes!.buffer.asUint8List());
-        image.dispose();
-      });
+      expect(find.image(AssetImage('assets/images/studio_desk$desk.png')),
+          findsOneWidget);
+      expect(find.textContaining('席位 '), findsNWidgets(count));
       expect(tester.takeException(), isNull);
     }
-  }, skip: Platform.environment['ROUNDTABLE_VISUAL_SOURCE'] == null);
-}
-
-Future<File> _previewCutout(File source, File target,
-    {required bool mirror}) async {
-  final codec = await ui.instantiateImageCodec(await source.readAsBytes());
-  final image = (await codec.getNextFrame()).image;
-  final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-  var left = image.width, top = image.height, right = 0, bottom = 0;
-  for (var y = 0; y < image.height; y++) {
-    for (var x = 0; x < image.width; x++) {
-      if (rgba.getUint8((y * image.width + x) * 4 + 3) < 16) continue;
-      if (x < left) left = x;
-      if (x > right) right = x;
-      if (y < top) top = y;
-      if (y > bottom) bottom = y;
-    }
-  }
-  final width = right - left + 1, height = bottom - top + 1;
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-  if (mirror) {
-    canvas.translate(width.toDouble(), 0);
-    canvas.scale(-1, 1);
-  }
-  canvas.drawImage(image, Offset(-left.toDouble(), -top.toDouble()), Paint());
-  final picture = recorder.endRecording();
-  final cropped = await picture.toImage(width, height);
-  final bytes = await cropped.toByteData(format: ui.ImageByteFormat.png);
-  await target.writeAsBytes(bytes!.buffer.asUint8List());
-  cropped.dispose();
-  picture.dispose();
-  image.dispose();
-  codec.dispose();
-  return target;
+  });
 }

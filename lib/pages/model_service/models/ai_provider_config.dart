@@ -12,6 +12,7 @@ class AiProviderConfig {
     this.enabled = false,
     this.models = const <AiModelConfig>[],
     this.catalogId,
+    this.beeAccount = '',
     this.imageGenerationBaseUrl = '',
     this.imageEditBaseUrl = '',
     this.customHeaders = const <String, String>{},
@@ -27,6 +28,7 @@ class AiProviderConfig {
   /// 若该 Provider 是从内置目录（[ModelCatalog]）新建的，这里记录目录里的
   /// 厂商 id，用于回查 Logo 和目录内模型列表；用户完全自定义新建时为 null。
   final String? catalogId;
+  final String beeAccount;
 
   final String imageGenerationBaseUrl;
   final String imageEditBaseUrl;
@@ -42,6 +44,7 @@ class AiProviderConfig {
     bool? enabled,
     List<AiModelConfig>? models,
     String? catalogId,
+    String? beeAccount,
     String? imageGenerationBaseUrl,
     String? imageEditBaseUrl,
     Map<String, String>? customHeaders,
@@ -54,6 +57,7 @@ class AiProviderConfig {
       enabled: enabled ?? this.enabled,
       models: models ?? this.models,
       catalogId: catalogId ?? this.catalogId,
+      beeAccount: beeAccount ?? this.beeAccount,
       imageGenerationBaseUrl:
           imageGenerationBaseUrl ?? this.imageGenerationBaseUrl,
       imageEditBaseUrl: imageEditBaseUrl ?? this.imageEditBaseUrl,
@@ -69,6 +73,7 @@ class AiProviderConfig {
         'enabled': enabled,
         'models': models.map((m) => m.toJson()).toList(),
         'catalogId': catalogId,
+        if (beeAccount.isNotEmpty) 'beeAccount': beeAccount,
         'imageGenerationBaseUrl': imageGenerationBaseUrl,
         'imageEditBaseUrl': imageEditBaseUrl,
         'customHeaders': customHeaders,
@@ -91,6 +96,7 @@ class AiProviderConfig {
               .toList()
           : const <AiModelConfig>[],
       catalogId: json['catalogId'] as String?,
+      beeAccount: json['beeAccount'] as String? ?? '',
       managedSetupScopes: (json['managedSetupScopes'] as List? ?? const [])
           .whereType<String>()
           .toSet(),

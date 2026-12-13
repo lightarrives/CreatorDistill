@@ -139,22 +139,26 @@ class _RoundtableDefaultModelsPanelState
     final linkColor = Theme.of(context).primaryColor;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+      padding: const EdgeInsets.fromLTRB(30, 26, 30, 32),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
+          constraints: const BoxConstraints(maxWidth: 900),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 '默认模型',
                 style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
                   color: scheme.onSurface,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 4),
+              Text('为不同任务选择模型，更改后自动保存。',
+                  style:
+                      TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+              const SizedBox(height: 20),
               _buildDefaultCard(
                 context: context,
                 slot: _DefaultSlot.distill,
@@ -215,7 +219,7 @@ class _RoundtableDefaultModelsPanelState
 
     return Container(
       key: ValueKey('roundtable-default-card-$keyPrefix'),
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: scheme.surface,
         borderRadius: BorderRadius.circular(14),
@@ -231,7 +235,7 @@ class _RoundtableDefaultModelsPanelState
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                  color: scheme.primaryContainer,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: borderColor),
                 ),
@@ -243,41 +247,11 @@ class _RoundtableDefaultModelsPanelState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            title,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.onSurface,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHighest
-                                .withValues(alpha: 0.6),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: Text(
-                            '可选',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: scheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    Text(title,
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface)),
                     const SizedBox(height: 5),
                     Text(
                       description,
@@ -304,8 +278,7 @@ class _RoundtableDefaultModelsPanelState
                     height: 42,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.28),
+                      color: scheme.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: isOpen
@@ -368,9 +341,7 @@ class _RoundtableDefaultModelsPanelState
                         ] else
                           Expanded(
                             child: Text(
-                              stale
-                                  ? '原选模型已不可用（点击重新选择）'
-                                  : '自动选择（可点击指定）',
+                              stale ? '原选模型已不可用（点击重新选择）' : '自动选择（可点击指定）',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -701,7 +672,7 @@ class _RoundtableDefaultModelsPanelState
             if (modality == ModelModality.image)
               _MiniBadge(
                 icon: modality.icon,
-                color: const Color(0xFF0891B2),
+                color: scheme.primary,
                 tooltip: modality.label,
               )
             else
@@ -746,7 +717,8 @@ class _CircleModelIcon extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: Colors.white,
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.35)),
+        border:
+            Border.all(color: scheme.outlineVariant.withValues(alpha: 0.35)),
       ),
       child: ClipOval(
         child: ProviderIcon(

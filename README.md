@@ -1,86 +1,68 @@
-<img src="assets/images/creator_roundtable_brand.png" width="64" alt="博主圆桌">
+<img src="assets/images/creator_roundtable_brand.png" width="64" alt="博主蒸馏图标">
 
-# 博主圆桌
+# 博主蒸馏
 
-**把关注的博主，请到你的圆桌前**
+把关注的博主请到同一张圆桌前。导入抖音作品，向多位 AI 专家提同一个问题，比较他们的方法，再点开引用，回到原片核对。
 
-博主圆桌（Creator Roundtable）是一款本地优先的自媒体知识蒸馏与桌面工作区，支持 macOS 与 Windows。你可以把抖音等平台公开或已授权访问的博主作品归档到本机，自动提取逐字稿并蒸馏为带证据引用的博主专家，在圆桌场景里同时向多位专家提问，再把沉淀下来的知识整理为知识图谱、电子书、离线网页和可复用技能。所有作品、逐字稿和知识库默认保存在本机。
+[发布记录](https://github.com/lightarrives/creator-roundtable/releases) · [快速开始](#快速开始) · [源码构建](#源码构建) · [产品设计](docs/design.md) · [反馈问题](https://github.com/lightarrives/creator-roundtable/issues)
 
-[下载最新版本](https://github.com/lightarrives/creator-roundtable/releases/latest) · [源码构建](#源码构建) · [常见问题](#常见问题) · [反馈问题](https://github.com/lightarrives/creator-roundtable/issues)
+![博主圆桌，五位示例博主入座，底部可选择回答者并提问](docs/screenshots/roundtable.png)
 
-> **免责声明与合规边界**：本项目仅供个人学习、知识管理与技术研究使用，仅处理用户主动提交的公开作品或本人已获授权访问的内容；**不绕过验证码、访问控制、付费限制或平台风控**。登录态、原始媒体、逐字稿与 API 密钥均仅保存在本机私有目录，不上传至任何中转服务器；向自选模型发送证据片段前均有明确提示。请严格遵守适用法律法规与平台服务条款，因违规使用产生的一切责任由使用者自行承担。
+> 截图来自当前 Flutter 界面，使用演示人物、知识条目和余额。如发布页暂无安装包，可按下方步骤从源码运行。
 
-## 整体链路
+## 快速开始
 
-```text
-渠道授权 / 单条作品或主页链接
-        │
-        ▼
-  作品归档 & 媒体缓存（MP4 / M4A / 图文原图，支持自定义存储目录）
-        │
-        ▼
-  逐字稿与文字取证（平台字幕 → 本机 whisper.cpp ASR / macOS Vision OCR）
-        │
-        ▼
-  证据级专家蒸馏（分批提炼 + 独立复核 + 断点续蒸 + 版本冻结）
-        │
-   ┌────┴──────────────────────────────┐
-   ▼                                   ▼
-圆桌专家团问答                     知识图谱 & 资产工作台
-• 多专家独立观点 + 综合结论         • 星云知识图谱（按博主筛选、悬停亮邻居、回跳原片）
-• 每条引用严格锚定时间戳/段落原文    • 一键生成电子书 PDF / 离线 HTML / 技能 ZIP
-```
+1. **配置模型。** 点右上角齿轮，在 BeeBridge 中选择「使用蜂桥账号登录」，在浏览器授权后回到客户端，选定密钥并同步模型。也可以手动填写密钥。进入「默认模型」选择蒸馏模型，生成圆桌形象另需图片模型。
+2. **导入博主。** 打开「我的博主」，通过「平台授权」连接抖音。点「添加博主」，粘贴主页、作品链接或分享文案，核对预览后开始蒸馏。首次使用本机转写时需要下载组件。
+3. **提一个具体问题。** 蒸馏完成后，点提问框左侧的头像选择回答者。例如，问「预算只有 500 元，怎样验证第一批用户是否愿意付费？」对照各位专家的建议，点引用查看作品和对应的逐字稿。
 
-## 渠道支持
+只想看一条视频的逐字稿时，可以直接打开[视频解析](#视频解析)，无需先添加博主。
 
-| 平台 | 单条作品导入 | 主页分页同步 | 扫码授权 | 音视频归档与转写 | 图文正文与 OCR | 状态 |
-| --- | :---: | :---: | :---: | :---: | :---: | --- |
-| **抖音（Douyin）** | 支持 | 支持 | 支持 | 支持 | 支持 | 已支持 |
-| **小红书（Xiaohongshu）** | 规划中 | 规划中 | 规划中 | 规划中 | 规划中 | 规划中 |
-| **哔哩哔哩（Bilibili）** | 规划中 | 规划中 | 规划中 | 规划中 | 规划中 | 规划中 |
-| **微信公众号 / YouTube** | 规划中 | 规划中 | 规划中 | 规划中 | 规划中 | 规划中 |
+## 博主圆桌
 
-## 从这里开始
+桌面最多展示 8 位博主。「调整席位」决定画面里出现谁，提问框左侧的选择器决定谁来回答。回答由模型根据已归档作品生成，观点和引用都可以回到来源核对。
 
-1. **配置模型与存储。** 点击右上角「配置」，在「模型服务商」填入 API Key 并启用模型（内置蜂桥、深度求索，支持添加任意 OpenAI 兼容服务商）。按需在「圆桌配置」中指定博主蒸馏模型、圆桌形象模型，以及作品媒体的本机存储位置。
-2. **连接渠道并添加博主。** 点击右侧栏「配置渠道」完成抖音登录授权，再点击「+ 添加博主」，粘贴单条作品链接或博主主页分享文案。读取预览后点击「开始蒸馏」，客户端会自动分页拉取作品、归档媒体、生成逐字稿并蒸馏专家。
-3. **圆桌提问与整理资产。** 专家就绪后，在底部提问栏选择一位或多位专家直接提问；切换到「知识资产」，可浏览跨博主的知识图谱，或一键生成电子书、离线网页与技能包。
-
-## 作品归档与本机取证
-
-支持导入单条作品或博主主页全部公开作品。分页同步内置串行请求队列、随机休眠与断点续传，遇到限流、取消或应用重启后可从上次位置继续，不会重复抓取已归档内容。
-
-视频作品优先读取平台字幕；无字幕时按本机架构自动准备私有 `whisper.cpp` 运行时与多语种模型完成本机语音转写，无需手动安装 Python、FFmpeg 或配置环境变量。图文作品保留原图与正文顺序，macOS 端支持调用系统 Vision 识别图片文字。自动取证失败时，可在作品详情的「补充资料」里手动导入 SRT/VTT 字幕或本地音视频。
-
-## 圆桌专家团
-
-蒸馏按带时间码和段落锚点的证据分批提炼核心方法论，并经独立复核校验后发布为版本化专家；后台运行支持中断续蒸，新版本失败不会覆盖已可用的旧版本。
-
-圆桌场景最多可同时入座 8 位博主；配置图片编辑模型后，可基于公开头像生成统一风格的圆桌虚拟形象。提问时，每位已选专家基于各自冻结版本的证据独立给出观点，再汇总综合结论。每条引用都标注具体出处与时间段，点击即可回到本机归档的对应作品核对原文。
-
-## 知识图谱
-
-「知识资产」顶部展示基于已发布专家生成的知识图谱，支持「网络 / 散点」切换、按博主筛选、拖拽缩放、复位与全屏浏览。
-
-小规模图谱以彩色圆点与简短标签展示主题、方法与条件关系；节点数量较多时自动切换为星云点阵画布，按博主或主题聚簇排布，悬停高亮一跳邻居并弹出限宽预览，滚轮放大逐步显现方法与条件文字。点击任意节点可在右侧「关联作品」抽屉查看支撑证据并回跳原作品。
+点博主进入作品页，左边选作品，中间看视频，右边按时间阅读逐字稿。点「同步作品」可选择新作品、补齐往期作品或查看同步记录。关闭进度面板后任务在后台继续，需要中断时点「暂停同步」。
 
 ## 知识资产
 
-资产工作台基于所选博主的已验证证据生成可离线交付的成品，生成前校验模型与来源，生成后校验结构与引用，不输出无依据的半成品。
+![知识图谱展示博主与主题的关联，下方工作台提供三种生成入口](docs/screenshots/knowledge.png)
 
-| 成品类型 | 格式 | 适用场景 |
+图谱里可以按博主筛选，也可以搜索主题和方法。金色节点标出多位博主都谈到的主题。比如选中「需求验证」，查看各自的具体步骤，再点来源核对原话。
+
+在下方「资产工作台」打开「生成范围」。默认包含全部方法，也可以跨主题多选或展开后只选几条。确认范围后，在对应卡片点「生成」。最近生成的文件就在卡片下方。
+
+| 想做什么 | 选择 | 得到的文件 |
 | --- | --- | --- |
-| **电子书** | PDF | 系统化阅读与归档，带章节目录书签和来源索引链接 |
-| **网页** | 单文件 HTML | 离线浏览器打开，内置可勾选进度的实操检查清单 |
-| **技能** | ZIP（含 `SKILL.md`） | 沉淀为结构化操作规程，支持章节阅读与直接导入 Agent 复用 |
+| 按章节阅读、打印或归档 | 电子书 | PDF |
+| 在浏览器里查看和勾选步骤 | 网页 | 单文件 HTML |
+| 让 AI 助手复用一套操作方法 | 技能包 | 含 `SKILL.md` 的 ZIP |
 
-## 配置与本机数据
+## 视频解析
 
-「配置」页面集中管理模型服务商、默认模型和媒体存储位置。博主、作品、证据、专家版本、圆桌会话与任务检查点保存在本机 SQLite；API 密钥与渠道登录态仅保存在应用私有目录，不写入日志，也不上传至任何中转服务器。修改媒体存储位置后，新归档文件写入新目录，此前归档在旧目录的媒体仍可正常播放与转写。
+![视频解析独立入口，可批量粘贴抖音视频链接并查看解析记录](docs/screenshots/video.png)
+
+粘贴一条或多条抖音视频链接或分享文案，点「开始解析」。结果单独保存在解析记录中，不会自动把作者加入圆桌或启动蒸馏。
+
+- **逐字稿**与视频并排显示，点击时间定位原片，可以复制全文或导出 TXT。下载菜单可保存原视频、原声音频、背景音乐或人声。音轨分离在本机运行，可能残留其他声音。
+- **爆款拆解**按片段分析开场、内容结构和表达手法，点击分段画面回看片段。分析是模型给出的解释，不能据此推断真实留存率。
+- **评论洞察**归纳已获取的评论。点赞、收藏、评论和分享数量取决于平台返回的数据，缺失数据不代表零。
+
+## 配置与数据
+
+目前支持抖音，供个人学习、知识管理与技术研究使用。请只处理你有权访问和使用的内容，遵守平台规则。遇到登录、验证码或访问限制时，请按平台要求完成验证。分享原片、音乐或生成物前，请确认授权范围。
+
+| 常见问题 | 操作或说明 |
+| --- | --- |
+| 能选择哪些模型服务？ | 配置页提供蜂桥、深度求索、火山引擎和阿里云百炼。启用蜂桥并配置官方密钥后，首页右上角可查看账户余额，点「充值 ↗」打开蜂桥网站。 |
+| 作品太占空间怎么办？ | 在「配置 → 媒体存储位置」选择可写目录。可迁移已有媒体，也可以只更改后续文件的保存位置。 |
+| 为什么有视频却没有逐字稿？ | 客户端优先使用平台字幕，缺失时尝试本机语音识别。纯音乐可能没有人声。转写失败可以重试，博主作品还支持补充本地字幕。 |
+| 数据存在哪里？ | 作品索引、专家版本、会话和任务进度保存在本机 SQLite 中。API 密钥与平台会话保存在本机应用目录，请妥善保护本地账户和备份。 |
+| 哪些操作会联网？ | 授权、同步、余额查询和首次下载组件需要网络。蒸馏、问答、生成形象和内容分析等功能会将任务所需的文字、评论或图像发给所选模型服务商，可能消耗服务额度。 |
 
 ## 源码构建
 
-环境要求：Flutter `>= 3.35.6`（Dart `>= 3.2.0`）；macOS 需 macOS 13.0+、Xcode 与 CocoaPods；Windows 需 Visual Studio 2022（C++ 桌面开发）与 WebView2 Runtime。
+使用 Flutter 稳定版（项目要求 ≥ 3.35.6，本文验证环境为 3.41.9）。macOS 需要 13.0 或更高版本、Xcode 和 CocoaPods。Windows 构建需要 Visual Studio 2022 的 C++ 桌面开发工具和 WebView2 Runtime。
 
 ```bash
 git clone https://github.com/lightarrives/creator-roundtable.git
@@ -88,72 +70,38 @@ cd creator-roundtable
 flutter pub get
 flutter analyze
 flutter test
+python3 -B test/creator_roundtable/douyin_adapter_test.py
 ```
 
-构建桌面应用：
+在目标系统上选择相应命令运行或构建。
 
 ```bash
-# macOS（Apple Silicon / M 系列）
-FLUTTER_XCODE_ARCHS=arm64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES ./scripts/build_macos.sh --release
-
-# macOS（Universal 通用包）
+# macOS
+flutter run -d macos
 ./scripts/build_macos.sh --release
 
+# macOS 仅构建 Apple Silicon
+FLUTTER_XCODE_ARCHS=arm64 FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES ./scripts/build_macos.sh --release
+
 # Windows x64
+flutter run -d windows
 flutter build windows --release
 ```
 
-### 由 Agent 打包 macOS Apple 芯片公证版
+<details>
+<summary>发布维护 · macOS Apple 芯片签名与公证</summary>
 
 1. **确认版本。** 核对当前提交、`pubspec.yaml` 的 `version`、上一份已交付安装包的版本。按用户指定的版本打包。发布新代码时，沿用版本规则并递增构建号。同一份应用仅重新压缩 DMG 时，沿用原构建号。
-2. **构建 Release。** 在 Apple 芯片 Mac 上用上面的 Apple Silicon 命令构建。读取 `build/macos/Build/Products/Release/博主圆桌.app/Contents/Info.plist` 的 `CFBundleShortVersionString` 和 `CFBundleVersion`，与源码版本核对。用 `lipo -archs` 确认主程序为 `arm64`。
+2. **构建 Release。** 在 Apple 芯片 Mac 上用上面的 Apple Silicon 命令构建。读取 `build/macos/Build/Products/Release/博主蒸馏.app/Contents/Info.plist` 的 `CFBundleShortVersionString` 和 `CFBundleVersion`，与源码版本核对。用 `lipo -archs` 确认主程序为 `arm64`。
 3. **签名应用。** 将应用复制到本次打包专用的临时目录，用本项目团队的 **Developer ID Application** 证书，从内层到外层签名嵌套框架和应用。签名启用 Hardened Runtime 和安全时间戳，主应用使用 `macos/Runner/Release.entitlements`，展开其中的 Bundle ID。完成后运行 `codesign --verify --deep --strict`。
-4. **生成 LZMA DMG。** 临时目录只放已签名的 `博主圆桌.app` 和指向 `/Applications` 的快捷链接。新建镜像时用 `hdiutil create` 的 `-format ULMO`。已有同一构建的有效签名包时，可用 `hdiutil convert -format ULMO` 输出新镜像。文件名用 `CreatorRoundtable-<版本>-<构建号>-macOS-arm64-LZMA.dmg`。生成后用 Developer ID 对 DMG 签名并加安全时间戳。
+4. **生成 LZMA DMG。** 临时目录只放已签名的 `博主蒸馏.app` 和指向 `/Applications` 的快捷链接。新建镜像时用 `hdiutil create` 的 `-format ULMO`。已有同一构建的有效签名包时，可用 `hdiutil convert -format ULMO` 输出新镜像。文件名用 `CreatorRoundtable-<版本>-<构建号>-macOS-arm64-LZMA.dmg`。生成后用 Developer ID 对 DMG 签名并加安全时间戳。
 5. **提交 Apple 公证。** 使用打包机已配置的团队公证凭据。用钥匙串配置时，调用 `xcrun notarytool submit`，指定 `--keychain-profile`，并加 `--no-s3-acceleration --wait --timeout 60m`。凭据通过打包机的安全渠道配置，日志只记录提交 ID 和状态。Apple 状态为 `Accepted` 后，用 `xcrun stapler staple` 嵌入票据。若提交仍在处理，沿用提交 ID 查询。若被拒，用 `xcrun notarytool log` 读取诊断。
 6. **验收并交付。** 用 `xcrun stapler validate` 检查票据，用 `spctl --assess --type open --context context:primary-signature` 检查 DMG。将成品只读挂载，再核对包内版本、架构，用 `codesign --verify --deep --strict` 和 `spctl --assess --type execute` 检查应用。仅重新压缩已有包时，逐文件比对两个镜像中应用的 SHA-256。交付时报告实际文件路径、大小、版本和公证结果，保留用户已有的安装包。
 
-## 项目结构
-
-```text
-lib/
-  app/                 独立应用壳、主题与路由
-  pages/
-    creator_roundtable/ 圆桌、作品归档与转写、蒸馏、图谱与资产
-    model_service/      模型服务商、默认模型与媒体存储配置
-    local_workspace/    本机 SQLite 存储与模型客户端
-    preview/            视频、音频、PDF、HTML 与图片预览器
-packages/
-  zhiban_ui/           桌面通用 UI 组件库与主题
-assets/                圆桌场景、模型目录、预览模板与隔离解析脚本
-macos/ · windows/      原生桌面工程（macOS 仅保留 Apple Vision OCR）
-```
-
-## 常见问题
-
-<details>
-<summary><b>1. 为什么「读取作品」预览里显示「已预读 20 / 共 N 条」？</b></summary>
-
-粘贴博主主页分享文案时，预览阶段只先拉取第 1 页（20 条）用于快速核对博主信息；点击「开始蒸馏」后，后台会自动继续分页拉取剩余全部公开作品，并内置随机休眠防风控与断点续传。
 </details>
 
-<details>
-<summary><b>2. 蒸馏中途关闭应用或网络中断怎么办？</b></summary>
+## 参与开发
 
-同步分页和专家蒸馏均按批次落盘检查点。重新打开应用后，博主列表会提示「同步未完成」或「蒸馏未完成」，点击对应入口即可从上次断点继续，不会重复抓取或重跑已通过复核的批次。
-</details>
+主要界面和工作流在 [creator_roundtable](lib/pages/creator_roundtable)，模型接入在 [model_service](lib/pages/model_service)，本机存储在 [local_workspace](lib/pages/local_workspace)。[设计文档](docs/design.md)与[产品流程图](docs/product-map.svg)随当前实现更新。
 
-<details>
-<summary><b>3. 下载的视频和图文占空间太大，可以换到其他目录吗？</b></summary>
-
-可以。进入右上角「配置 → 圆桌配置 → 媒体存储位置」，选择新的可写目录即可。新归档的媒体将写入新目录，此前归档在旧目录的文件仍可正常播放与转写。
-</details>
-
-<details>
-<summary><b>4. API Key 和抖音登录状态存在哪里？会上传吗？</b></summary>
-
-全部保存在本机应用私有目录，不会写入日志或上传至任何中转服务器。在「配置渠道」中删除授权后，本机保存的会话 Cookie 会同步清除。
-</details>
-
-## 参与社区
-
-欢迎通过 [GitHub Issues](https://github.com/lightarrives/creator-roundtable/issues) 反馈问题和提出建议。提交问题时请附系统版本、复现步骤及脱敏日志。
+提交反馈时请附系统版本、复现步骤和脱敏后的日志。请勿附带 API 密钥、登录凭据、私人作品或完整数据库。

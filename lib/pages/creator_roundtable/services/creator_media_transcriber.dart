@@ -55,9 +55,11 @@ class CreatorTranscriptionProgress {
 }
 
 class CreatorMediaTranscriber {
-  CreatorMediaTranscriber({CreatorTranscriptionRuntime? runtime})
+  CreatorMediaTranscriber(
+      {CreatorTranscriptionRuntime? runtime, this.retryPromptEcho = false})
       : _runtime = runtime ?? CreatorTranscriptionRuntime();
 
+  final bool retryPromptEcho;
   final CreatorTranscriptionRuntime _runtime;
   Process? _process;
   bool _disposed = false;
@@ -251,27 +253,36 @@ class CreatorMediaTranscriber {
         throw const CreatorWorkflowException('没有可读取的音轨，或本机无法解码此文件。');
       }
       progress('正在本机转写语音…');
-      if (await _run(
-                  whisper,
-                  [
-                    '-m',
-                    File(model).absolute.path,
-                    '-f',
-                    audio,
-                    '-l',
-                    'auto',
-                    '--prompt',
-                    '以下是普通话的句子，请使用简体中文输出。',
-                    '-osrt',
-                    '-of',
-                    base
-                  ],
-                  const Duration(minutes: 30)) !=
-              0 ||
-          !await subtitles.exists()) {
-        throw const CreatorWorkflowException('本机语音转写失败，请检查模型文件及本机组件。');
+      Future<List<CreatorSubtitle>> recognize({required bool withHint}) async {
+        if (await subtitles.exists()) await subtitles.delete();
+        final code = await _run(
+            whisper,
+            [
+              '-m',
+              File(model).absolute.path,
+              '-f',
+              audio,
+              '-l',
+              'auto',
+              if (withHint) ...['--prompt', '以下是普通话的句子，请使用简体中文输出。'],
+              '-osrt',
+              '-of',
+              base,
+            ],
+            const Duration(minutes: 30));
+        if (code != 0 || !await subtitles.exists()) {
+          throw const CreatorWorkflowException('本机语音转写失败，请检查模型文件及本机组件。');
+        }
+        return _cues(subtitles);
       }
-      return (cues: await _cues(subtitles), source: 'local_asr');
+
+      var cues = await recognize(withHint: true);
+      if (retryPromptEcho &&
+          cues.every((cue) => isCreatorPromptEcho(cue.text))) {
+        progress('正在重新检查语音…');
+        cues = await recognize(withHint: false);
+      }
+      return (cues: cues, source: 'local_asr');
     } finally {
       await directory.delete(recursive: true);
     }

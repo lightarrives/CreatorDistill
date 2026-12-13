@@ -12,6 +12,73 @@ import 'attachment_preview_header.dart';
 import 'attachment_preview_target.dart';
 import 'chat_artifact_download.dart';
 
+/// Playback position and timecode navigation for an inline transcript.
+/// Keep only the last request while the local player is opening.
+class NativePlaybackController extends ValueNotifier<Duration> {
+  NativePlaybackController() : super(Duration.zero);
+
+  Player? _player;
+  Duration? _pending;
+  Duration? _stopAt;
+  int _request = 0;
+  bool _rangeEnded = false;
+
+  void clearRange() {
+    _stopAt = null;
+    _rangeEnded = false;
+  }
+
+  void _tick(Duration position) {
+    final end = _stopAt;
+    if (end != null && position >= end) {
+      // Keep the selected segment visible while mpv finishes pausing.
+      value = end - const Duration(milliseconds: 1);
+      if (!_rangeEnded) {
+        _rangeEnded = true;
+        unawaited(_player?.pause().catchError((Object _) {}));
+      }
+      return;
+    }
+    value = position;
+  }
+
+  @visibleForTesting
+  Duration? get pendingSeek => _pending;
+
+  void _attach(Player? player) {
+    _player = player;
+    if (player != null && _pending != null) {
+      unawaited(
+          seekAndPlay(_pending!, stopAt: _stopAt).catchError((Object error) {
+        // The player error stream reports playback failures to the panel.
+        debugPrint('Deferred media seek failed: $error');
+      }));
+    }
+  }
+
+  Future<void> seekAndPlay(Duration position, {Duration? stopAt}) async {
+    final request = ++_request;
+    clearRange();
+    final player = _player;
+    if (player == null) {
+      _pending = position;
+      _stopAt = stopAt;
+      return;
+    }
+    _pending = null;
+    try {
+      await player.seek(position);
+      if (_player == player && request == _request) {
+        _stopAt = stopAt;
+        await player.play();
+      }
+    } catch (_) {
+      // Switching videos disposes the old player during an outstanding seek.
+      if (_player == player) rethrow;
+    }
+  }
+}
+
 /// Native video/audio player backed by libmpv (`media_kit`), supporting
 /// arbitrary file sizes via streaming decode without loading media into memory.
 class NativeMediaPlayerPanel extends StatefulWidget {
@@ -19,6 +86,7 @@ class NativeMediaPlayerPanel extends StatefulWidget {
     super.key,
     required this.target,
     required this.onClose,
+    this.playback,
     this.audio = false,
     this.onExpand,
     this.onOpenExternal,
@@ -41,6 +109,7 @@ class NativeMediaPlayerPanel extends StatefulWidget {
   )? debugPlayerBuilder;
 
   final AttachmentPreviewTarget target;
+  final NativePlaybackController? playback;
   final bool audio;
   final VoidCallback onClose;
   final VoidCallback? onExpand;
@@ -89,6 +158,12 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
   @override
   void didUpdateWidget(NativeMediaPlayerPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.playback != widget.playback) {
+      oldWidget.playback?._attach(null);
+      if (!_loading && _duration > Duration.zero) {
+        widget.playback?._attach(_player);
+      }
+    }
     if (oldWidget.target != widget.target || oldWidget.audio != widget.audio) {
       _load();
     }
@@ -102,6 +177,7 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
   }
 
   void _disposePlayer() {
+    widget.playback?._attach(null);
     for (final sub in _subscriptions) {
       unawaited(sub.cancel());
     }
@@ -200,11 +276,14 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
         }),
         player.stream.position.listen((position) {
           if (mounted && generation == _generation) {
+            widget.playback?._tick(position);
             setState(() => _position = position);
           }
         }),
         player.stream.duration.listen((duration) {
           if (mounted && generation == _generation) {
+            // mpv may finish open() before seeking is possible.
+            if (duration > Duration.zero) widget.playback?._attach(player);
             setState(() => _duration = duration);
           }
         }),
@@ -219,7 +298,9 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
           }
         }),
         player.stream.error.listen((message) {
-          if (mounted && generation == _generation && message.trim().isNotEmpty) {
+          if (mounted &&
+              generation == _generation &&
+              message.trim().isNotEmpty) {
             setState(() {
               _error = '媒体播放失败：$message';
               _loading = false;
@@ -230,6 +311,9 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
 
       await player.open(Media(resolved.source), play: false);
       if (!mounted || generation != _generation) return;
+      if (player.state.duration > Duration.zero) {
+        widget.playback?._attach(player);
+      }
 
       setState(() {
         _byteLength = resolved.byteLength;
@@ -278,7 +362,8 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
     try {
       final localPath = _localPath;
       if (localPath != null && !external) {
-        final name = widget.target.name.isEmpty ? 'media.mp4' : widget.target.name;
+        final name =
+            widget.target.name.isEmpty ? 'media.mp4' : widget.target.name;
         final location = await getSaveLocation(suggestedName: name);
         if (location != null) {
           await File(localPath).copy(location.path);
@@ -365,13 +450,19 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
       ),
     );
 
+    final inline = widget.playback != null;
     final themeData = MaterialDesktopVideoControlsThemeData(
+      visibleOnMount: inline,
+      playAndPauseOnTap: inline,
+      buttonBarHeight: inline ? 42 : 56,
+      buttonBarButtonSize: inline ? 20 : 28,
       bottomButtonBar: [
         const MaterialDesktopPlayOrPauseButton(),
-        const MaterialDesktopVolumeButton(),
+        if (!inline) const MaterialDesktopVolumeButton(),
         const MaterialDesktopPositionIndicator(),
         const Spacer(),
         rateButton,
+        if (inline) const MaterialDesktopVolumeButton(sliderWidth: 72),
         const MaterialDesktopFullscreenButton(),
       ],
       seekBarThumbColor: Theme.of(context).colorScheme.primary,
@@ -396,7 +487,8 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
     final totalSeconds =
         _duration.inMilliseconds > 0 ? _duration.inMilliseconds / 1000.0 : 0.0;
     final currentSeconds = _scrubSeconds ??
-        (_position.inMilliseconds / 1000.0).clamp(0.0, totalSeconds > 0 ? totalSeconds : 0.0);
+        (_position.inMilliseconds / 1000.0)
+            .clamp(0.0, totalSeconds > 0 ? totalSeconds : 0.0);
 
     return Container(
       color: scheme.surfaceContainerLowest,
@@ -412,7 +504,10 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
                   FilledButton(
                     onPressed: _player == null
                         ? null
-                        : () => unawaited(_player!.playOrPause()),
+                        : () {
+                            widget.playback?.clearRange();
+                            unawaited(_player!.playOrPause());
+                          },
                     style: FilledButton.styleFrom(
                       shape: const CircleBorder(),
                       padding: EdgeInsets.zero,
@@ -456,10 +551,12 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
                                 : 0.0,
                             max: totalSeconds > 0 ? totalSeconds : 1.0,
                             onChanged: totalSeconds > 0
-                                ? (value) => setState(() => _scrubSeconds = value)
+                                ? (value) =>
+                                    setState(() => _scrubSeconds = value)
                                 : null,
                             onChangeEnd: totalSeconds > 0
                                 ? (value) {
+                                    widget.playback?.clearRange();
                                     setState(() => _scrubSeconds = null);
                                     unawaited(
                                       _player?.seek(
@@ -480,7 +577,8 @@ class _NativeMediaPlayerPanelState extends State<NativeMediaPlayerPanel> {
                               Text(
                                 _formatDuration(
                                   Duration(
-                                    milliseconds: (currentSeconds * 1000).round(),
+                                    milliseconds:
+                                        (currentSeconds * 1000).round(),
                                   ),
                                 ),
                                 style: TextStyle(

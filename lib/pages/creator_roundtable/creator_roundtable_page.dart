@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -30,6 +31,7 @@ import 'package:creator_roundtable/pages/model_service/models/roundtable_default
 import 'package:creator_roundtable/pages/model_service/providers/model_service_providers.dart';
 import 'package:creator_roundtable/pages/model_service/services/model_modality_classifier.dart';
 import 'package:creator_roundtable/pages/model_service/services/roundtable_media_storage.dart';
+import 'package:creator_roundtable/pages/model_service/widgets/bee_account.dart';
 import 'package:creator_roundtable/routes/route_paths.dart';
 import 'package:creator_roundtable/widgets/ui/ui_network_image.dart';
 import 'package:zhiban_ui/zhiban_ui.dart';
@@ -45,6 +47,9 @@ import 'creator_skill_preview.dart';
 import 'creator_roundtable_chat.dart';
 import 'creator_roundtable_controls.dart';
 import 'creator_roundtable_graph.dart';
+import 'knowledge_space.dart';
+import 'services/knowledge_scope.dart';
+import 'asset_scope_picker.dart';
 import 'creator_roundtable_guide.dart';
 import 'creator_roundtable_scene.dart';
 import 'creator_roundtable_seat_layer.dart';
@@ -57,6 +62,19 @@ import 'services/creator_media_transcriber.dart';
 import 'services/creator_image_ocr.dart';
 import 'services/creator_remote_media.dart';
 import 'services/creator_seat_portrait.dart';
+import 'services/video_analysis.dart';
+import 'services/video_audio.dart';
+import 'services/video_covers.dart';
+import 'studio_scene.dart';
+
+part 'video_analysis_panel.dart';
+part 'video_insights_panel.dart';
+part 'studio_controls.dart';
+part 'knowledge_bench.dart';
+part 'creator_updates.dart';
+part 'sync_sheet.dart';
+part 'creator_library.dart';
+part 'transcript_review.dart';
 
 final _legacyTranscriberInstallHint = RegExp(
   r'没有找到 (?:whisper-cli|ffmpeg)(?:\.exe)?。请安装本机组件并将它加入 PATH。',
@@ -187,31 +205,31 @@ enum _CreatorRailTone { running, warning, error }
   Color buttonBorder,
 }) _creatorStatusColors(_CreatorRailTone tone) => switch (tone) {
       _CreatorRailTone.error => (
-          bg: const Color(0xFFFFF6F7),
-          border: const Color(0xFFF5D0D6),
-          divider: const Color(0xFFF7E0E4),
-          dot: const Color(0xFFCF3348),
-          text: const Color(0xFFB4233B),
-          buttonFg: const Color(0xFFB4233B),
-          buttonBorder: const Color(0xFFF0BFC7),
+          bg: const Color(0xFF40262D),
+          border: const Color(0xFF764550),
+          divider: const Color(0xFF60373E),
+          dot: const Color(0xFFFF788C),
+          text: const Color(0xFFFF9AAB),
+          buttonFg: const Color(0xFFFF9AAB),
+          buttonBorder: const Color(0xFF804F59),
         ),
       _CreatorRailTone.warning => (
           bg: RoundtablePalette.warningSurface,
-          border: const Color(0xFFF2DFB6),
-          divider: const Color(0xFFF7EAD0),
+          border: const Color(0xFF684C35),
+          divider: const Color(0xFF583D2A),
           dot: RoundtablePalette.warningDot,
           text: RoundtablePalette.warningInk,
-          buttonFg: const Color(0xFF8A4F04),
-          buttonBorder: const Color(0xFFEBD0A0),
+          buttonFg: const Color(0xFFFFCC85),
+          buttonBorder: const Color(0xFF735439),
         ),
       _CreatorRailTone.running => (
-          bg: const Color(0xFFF3FAFC),
-          border: const Color(0xFFD2ECF2),
-          divider: const Color(0xFFE0F1F5),
-          dot: const Color(0xFF0099B3),
+          bg: const Color(0xFF243733),
+          border: const Color(0xFF3C5C54),
+          divider: const Color(0xFF39574E),
+          dot: const Color(0xFF85F8D6),
           text: RoundtablePalette.accent,
           buttonFg: RoundtablePalette.ink,
-          buttonBorder: const Color(0xFFCCE4EA),
+          buttonBorder: const Color(0xFF42645C),
         ),
     };
 
@@ -272,10 +290,47 @@ class CreatorRoundtablePage extends ConsumerStatefulWidget {
 }
 
 class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
+  void _redraw(VoidCallback change) => setState(change);
   int _tab = 0;
+  final _videoInput = TextEditingController();
+  VideoAnalysis? _analysis;
+  Future<VideoAnalysis>? _openingAnalysis;
+  Future<VideoAnalysis> _createAnalysis() async {
+    final root = await ref.read(creatorAssetDirectoryProvider)();
+    if (!mounted) throw StateError('页面已关闭');
+    final dirs = await _mediaStorageDirectories();
+    if (!mounted) throw StateError('页面已关闭');
+    final analysis = VideoAnalysis(
+        root: root,
+        mediaRoots: [dirs.activeRoot, ...dirs.fallbackRoots],
+        session: ref.read(creatorDouyinSessionProvider),
+        adapter: ref.read(creatorDouyinAdapterProvider),
+        remote: ref.read(creatorRemoteMediaProvider),
+        pause: ref.read(creatorDouyinMediaPauseProvider),
+        transcriber: () => CreatorMediaTranscriber(retryPromptEcho: true));
+    _analysis = analysis;
+    await analysis.load();
+    return analysis;
+  }
+
+  final _updates = <String, CreatorUpdates>{};
+  final _checking = <String>{};
+  List<String>? _previewSeats;
+  final _seatBusy = <String>{};
+  bool _savingSeats = false;
+  DateTime? _lastAutomaticCheck;
+  AppLifecycleListener? _lifecycle;
+  final _updateReaders = <DouyinCreatorService>{};
+
   int _creatorDetailTab = 0;
+  bool _showSync = false;
+  bool _oldest = false;
+  final _workSearch = TextEditingController();
   int _revision = 0;
   int _assetRevision = 0;
+  CreatorAssetDialog? _assetEditor;
+  _AssetEntry? _generating;
+  bool _minimized = false;
   ({
     LocalWorkspaceStore store,
     int revision,
@@ -295,7 +350,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   ({
     LocalWorkspaceStore store,
     int revision,
-    Future<List<LocalRow>> rows
+    String? scopedId,
+    Future<List<_AssetEntry>> cards,
   })? _assetListRead;
   ({
     LocalWorkspaceStore store,
@@ -373,7 +429,11 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   bool? _chatExpanded;
   bool _importingSubtitles = false;
   CreatorMediaTranscriber? _transcriber;
+  String? _transcribingWorkId;
   String? _transcriptionProgress;
+
+  String? _progressForWork(LocalRow work) =>
+      _transcribingWorkId == work['id'] ? _transcriptionProgress : null;
   final _expertCancels = <String, CancelToken>{};
   final _expertProgress = <String, double>{};
   Future<void> _topicPublishLock = Future<void>.value();
@@ -392,6 +452,12 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       if (store != null && logs != null && logs.isNotEmpty) {
         unawaited(_persistCreatorLogsNow(store, entry.key, logs));
       }
+    }
+    _lifecycle?.dispose();
+    _videoInput.dispose();
+    _analysis?.dispose();
+    for (final reader in _updateReaders) {
+      reader.close();
     }
     _syncLogSaveTimers.clear();
     _transcriber?.dispose();
@@ -412,6 +478,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     for (final job in _portraitJobs.values) {
       job.cancel();
     }
+    _workSearch.dispose();
     _portraitJobChanges.dispose();
     _chatSession.expertsChanged.dispose();
     super.dispose();
@@ -428,6 +495,14 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.compactHeader) {
+      _lifecycle = AppLifecycleListener(onResume: () {
+        // macOS hides the window on close. Recheck on the next day's visit.
+        if (mounted && !DateUtils.isSameDay(_lastAutomaticCheck, DateTime.now())) {
+          setState(() => _lastAutomaticCheck = null);
+        }
+      });
+    }
     _creatorListExpanded = widget.initialCreatorListExpanded;
     unawaited(_loadPreferences());
   }
@@ -512,6 +587,37 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   Future<void> _addCreator(
       LocalWorkspaceStore store, String? selectedModel) async {
     final hasModel = await _hasConfiguredModel(selectedModel);
+    if (!mounted) return;
+    if (widget.compactHeader) {
+      final result = await showRoundtableDialog<Map<String, dynamic>>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _AddDouyinCreatorDialog(
+              distill: true,
+              store: store,
+              studio: true,
+              initial: _creatorDraft,
+              modelReady: hasModel,
+              onDraft: (v) => _creatorDraft = v));
+      if (result == null || !mounted) return;
+      if (result['video'] == true) {
+        if (_creatorDraft.trim().isNotEmpty &&
+            !_creatorDraft.contains('/user/')) {
+          _videoInput.text = [
+            if (_videoInput.text.isNotEmpty) _videoInput.text,
+            _creatorDraft
+          ].join('\n');
+        }
+        _navigate(3);
+        return;
+      }
+      if (result['setup'] == true) {
+        _openDistillSettings();
+        return;
+      }
+      _creatorDraft = '';
+      return _importPreview(store, selectedModel, result);
+    }
     final hasChannel = await _isDouyinChannelConnected();
     if (!mounted) return;
     if (!hasModel || !hasChannel) {
@@ -641,7 +747,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                   const SizedBox(height: 12),
                   requirementRow(
                     title: '配置 AI 模型',
-                    subtitle: '启用蜂桥或 DeepSeek 并填写 API Key',
+                    subtitle: '登录蜂桥账号，或手动填写 API Key',
                     ready: hasModel,
                     readyLabel: '已配置',
                     pendingLabel: '未配置',
@@ -702,6 +808,12 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       builder: (_) => _AddDouyinCreatorDialog(distill: true, store: store),
     );
     if (!mounted || result == null) return;
+    return _importPreview(store, selectedModel, result);
+  }
+
+  String _creatorDraft = '';
+  Future<void> _importPreview(LocalWorkspaceStore store, String? selectedModel,
+      Map<String, dynamic> result) async {
     final author = result['author'] as Map<String, dynamic>;
     final sourceId = (author['id'] as String? ?? '').trim();
     if (sourceId.isEmpty) return;
@@ -871,12 +983,12 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       if (session case final cookie?) return cookie;
       final cookie = await Future.any<String>([
         ref.read(creatorDouyinSessionProvider)().timeout(
-          const Duration(seconds: 15),
-          onTimeout: () => throw const DouyinCreatorException(
-              '读取抖音登录状态超时，请重试或重新连接抖音。'),
-        ),
-        cancel.whenCancel.then<String>((_) =>
-            throw const CreatorWorkflowException('任务已暂停。')),
+              const Duration(seconds: 15),
+              onTimeout: () =>
+                  throw const DouyinCreatorException('读取抖音登录状态超时，请重试或重新连接抖音。'),
+            ),
+        cancel.whenCancel.then<String>(
+            (_) => throw const CreatorWorkflowException('任务已暂停。')),
       ]);
       checkActive();
       if (cookie.isEmpty) {
@@ -902,18 +1014,23 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         else if (preview?['posts'] case final List posts)
           ...posts.cast<Map<String, dynamic>>(),
       ];
-      final fullProfile = (preview?['work']) == null;
+      final fullProfile =
+          preview?['work'] == null && preview?['limited'] != true;
       final declaredTotal = fullProfile && !restoreStoredWorks
           ? (author['works'] as num?)?.toInt()
           : null;
       void recordSavedPages(Map<String, dynamic> checkpoint) {
         final saved = (checkpoint['works'] as Map).length;
         final pages = (checkpoint['cursors'] as List).length;
-        pauseSummary = declaredTotal != null && declaredTotal > 0 &&
-                declaredTotal >= saved
-            ? '同步作品 $saved / $declaredTotal 条，已保存 $pages 页'
-            : '同步作品，已保存 $saved 条作品、$pages 页';
+        if (declaredTotal != null && declaredTotal > 0 && declaredTotal >= saved) {
+          run.progress.value = (stage: CreatorImportStage.saving, done: saved, total: declaredTotal);
+        }
+        pauseSummary =
+            declaredTotal != null && declaredTotal > 0 && declaredTotal >= saved
+                ? '同步作品 $saved / $declaredTotal 条，已保存 $pages 页'
+                : '同步作品，已保存 $saved 条作品、$pages 页';
       }
+
       String? adoptedSyncId;
       Map<String, dynamic> checkpoint;
       if (restoreStoredWorks) {
@@ -950,6 +1067,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         }
         checkpoint = {
           if (adoptedSyncId != null) ...saved!,
+          if (preview?['sync_scope'] != null) 'sync_scope': preview!['sync_scope'],
           'author_id': authorId,
           'next_cursor': adoptedSyncId != null
               ? saved!['next_cursor']
@@ -997,7 +1115,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       checkActive();
       if (pending != null || adoptedSyncId != null) {
         final stage = adoptedSyncId != null && checkpoint['next_cursor'] == null
-            ? CreatorImportStage.downloading : _importStage(pending?['stage']);
+            ? CreatorImportStage.downloading
+            : _importStage(pending?['stage']);
         if (stage != CreatorImportStage.analyzing) {
           final savedWorks = (checkpoint['works'] as Map).length;
           final pages = (checkpoint['cursors'] as List).length;
@@ -1072,10 +1191,15 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         final (mediaInputs, archivedWorks) = needsRestore
             ? await _restoreCreatorMediaInputs(
                 store, activeCreator, workIds, byId, cancel)
-            : (byId.values.where((work) =>
-                work.containsKey('media_url') ||
-                work.containsKey('subtitle_url') ||
-                (work['images'] as List?)?.isNotEmpty == true).toList(), 0);
+            : (
+                byId.values
+                    .where((work) =>
+                        work.containsKey('media_url') ||
+                        work.containsKey('subtitle_url') ||
+                        (work['images'] as List?)?.isNotEmpty == true)
+                    .toList(),
+                0
+              );
         checkActive();
         final summary = await _archiveRemoteMedia(
             store, activeCreator, mediaInputs,
@@ -1085,24 +1209,35 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
             resuming: needsRestore,
             archivedWorks: archivedWorks,
             onPaused: (summary) => pauseSummary = summary,
-            resolveWork: needsRestore ? (workId, reportStatus) async {
-              if (session == null) reportStatus('正在准备获取作品媒体地址…');
-              final cookie = await readCookie();
-              checkActive();
-              final service = connect();
-              return Future.any<Map<String, dynamic>>([
-                service.readSyncedWork(cookie: cookie, authorId: authorId,
-                    workId: workId, onStatus: reportStatus).timeout(
-                  const Duration(seconds: 90),
-                  onTimeout: () {
-                    service.close();
-                    throw const DouyinCreatorException('获取作品媒体地址超时，可继续重试。');
-                  },
-                ),
-                cancel.whenCancel.then<Map<String, dynamic>>((_) =>
-                    throw const CreatorWorkflowException('任务已暂停。')),
-              ]);
-            } : null,
+            onCount: (count) {
+              if (mounted && !cancel.isCancelled) run.progress.value = count;
+            },
+            resolveWork: needsRestore
+                ? (workId, reportStatus) async {
+                    if (session == null) reportStatus('正在准备获取作品媒体地址…');
+                    final cookie = await readCookie();
+                    checkActive();
+                    final service = connect();
+                    return Future.any<Map<String, dynamic>>([
+                      service
+                          .readSyncedWork(
+                              cookie: cookie,
+                              authorId: authorId,
+                              workId: workId,
+                              onStatus: reportStatus)
+                          .timeout(
+                        const Duration(seconds: 90),
+                        onTimeout: () {
+                          service.close();
+                          throw const DouyinCreatorException(
+                              '获取作品媒体地址超时，可继续重试。');
+                        },
+                      ),
+                      cancel.whenCancel.then<Map<String, dynamic>>((_) =>
+                          throw const CreatorWorkflowException('任务已暂停。')),
+                    ]);
+                  }
+                : null,
             onProgress: (message) {
               if (run.status.value.activeStage !=
                   CreatorImportStage.transcribing) {
@@ -1113,7 +1248,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                 report(CreatorImportStage.transcribing, message),
             onDownloadsComplete: () async {
               await store.updateCreatorImport(activeJob, stage: 'transcribing');
-              if (run.status.value.activeStage != CreatorImportStage.transcribing) {
+              if (run.status.value.activeStage !=
+                  CreatorImportStage.transcribing) {
                 report(CreatorImportStage.transcribing, '正在检查待转写作品…');
               }
             },
@@ -1356,70 +1492,121 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         : (defaultDistillModel ?? models.firstOrNull?.id);
     final distillModel = defaultDistillModel ?? selectedModel;
     return ColoredBox(
-      color: widget.compactHeader
-          ? Colors.transparent
-          : RoundtablePalette.canvas,
-      child: workspace.when(
-        loading: () => const Center(child: CupertinoActivityIndicator()),
-        error: (_, __) => const Center(child: Text('本地工作区打开失败，请重试')),
-        data: (controller) => FutureBuilder<List<LocalRow>>(
-          key: ObjectKey(controller.store),
-          future: _profilesFor(controller.store),
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return const Center(child: Text('博主列表读取失败'));
-            }
-            if (!snapshot.hasData) {
-              return const Center(child: CupertinoActivityIndicator());
-            }
-            final creators = snapshot.data!;
-            if (portraitConfiguration != null) {
-              _scheduleMissingPortraits(creators, portraitConfiguration);
-            }
-            if (_selectedCreator != null &&
-                !creators.any((row) => row['id'] == _selectedCreator)) {
-              _selectedCreator = null;
-            }
-            _selectedCreator ??=
-                creators.isEmpty ? null : creators.first['id'] as String;
-            final selected = creators
-                .where((row) => row['id'] == _selectedCreator)
-                .firstOrNull;
-            return Column(children: [
-              if (_tab != 1)
-                _header(
-                  showModelGuide: _guide &&
-                      _tab == 0 &&
-                      creators.isEmpty &&
-                      _guideStep == CreatorRoundtableGuideStep.model,
-                ),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: widget.compactHeader ? 0 : 20,
+      color:
+          widget.compactHeader ? Colors.transparent : RoundtablePalette.canvas,
+      child: Stack(fit: StackFit.expand, children: [
+        workspace.when(
+          loading: () => const Center(child: CupertinoActivityIndicator()),
+          error: (_, __) => const Center(child: Text('本地工作区打开失败，请重试')),
+          data: (controller) => FutureBuilder<List<LocalRow>>(
+            key: ObjectKey(controller.store),
+            future: _profilesFor(controller.store),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return const Center(child: Text('博主列表读取失败'));
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CupertinoActivityIndicator());
+              }
+              final creators = snapshot.data!;
+              if (widget.compactHeader &&
+                  _lastAutomaticCheck == null &&
+                  creators.isNotEmpty) {
+                _lastAutomaticCheck = DateTime.now();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) {
+                    unawaited(_checkUpdates(controller.store, creators,
+                        automatic: true));
+                  }
+                });
+              }
+              if (portraitConfiguration != null) {
+                _scheduleMissingPortraits(creators, portraitConfiguration);
+              }
+              if (_selectedCreator != null &&
+                  !creators.any((row) => row['id'] == _selectedCreator)) {
+                _selectedCreator = null;
+              }
+              _selectedCreator ??=
+                  creators.isEmpty ? null : creators.first['id'] as String;
+              final selected = creators
+                  .where((row) => row['id'] == _selectedCreator)
+                  .firstOrNull;
+              return Column(children: [
+                if (_tab != 1)
+                  widget.compactHeader
+                      ? _studioHeader(creators, controller.store, distillModel)
+                      : _header(
+                          showModelGuide: _guide &&
+                              _tab == 0 &&
+                              creators.isEmpty &&
+                              _guideStep == CreatorRoundtableGuideStep.model,
+                        ),
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: widget.compactHeader ? 0 : 20,
+                    ),
+                    child: switch (_tab) {
+                      0 => _roundtableTab(
+                          creators,
+                          controller.store,
+                          selectedModel,
+                          distillModel: distillModel,
+                        ),
+                      1 => _works(
+                          selected, creators, controller.store, distillModel),
+                      3 => FutureBuilder<VideoAnalysis>(
+                          future: _openingAnalysis ??= _createAnalysis(),
+                          builder: (_, snapshot) {
+                            if (snapshot.hasError) {
+                              return Center(
+                                  child: TextButton(
+                                      onPressed: () => setState(() {
+                                            _analysis?.dispose();
+                                            _analysis = null;
+                                            _openingAnalysis = null;
+                                          }),
+                                      child: const Text('解析记录读取失败，点击重试')));
+                            }
+                            if (!snapshot.hasData) {
+                              return const Center(
+                                  child: CupertinoActivityIndicator());
+                            }
+                            return VideoAnalysisPanel(
+                                analysis: snapshot.data!,
+                                input: _videoInput,
+                                analyze: (instruction, data, frames, cancel) async {
+                                  final ai = await _resolveRoundtableModel(
+                                      distillModel, cancel, frames: frames);
+                                  return ai.complete(instruction, data);
+                                });
+                          }),
+                      _ => _knowledge(
+                          controller.store,
+                          creators,
+                          selectedModel,
+                          distillModel: distillModel,
+                        ),
+                    },
                   ),
-                  child: switch (_tab) {
-                    0 => _roundtableTab(
-                        creators,
-                        controller.store,
-                        selectedModel,
-                        distillModel: distillModel,
-                      ),
-                    1 => _works(
-                        selected, creators, controller.store, distillModel),
-                    _ => _knowledge(
-                        controller.store,
-                        creators,
-                        selectedModel,
-                        distillModel: distillModel,
-                      ),
-                  },
                 ),
-              ),
-            ]);
-          },
+              ]);
+            },
+          ),
         ),
-      ),
+        if (_assetEditor != null) ...[
+          if (!_minimized)
+            BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
+                child: const ModalBarrier(
+                    dismissible: false, color: Color(0x9904070b))),
+          Offstage(
+              offstage: _minimized,
+              child: FocusScope(
+                  canRequestFocus: !_minimized, child: _assetEditor!))
+        ]
+      ]),
     );
   }
 
@@ -1463,17 +1650,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       key: const ValueKey('roundtable-brand'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(7),
-          child: Image.asset(
-            'assets/images/creator_roundtable_brand.png',
-            width: 28,
-            height: 28,
-            fit: BoxFit.contain,
-            filterQuality: FilterQuality.high,
-          ),
-        ),
-        const SizedBox(width: 9),
+        _brandLogo(34),
+        const SizedBox(width: 6),
         Flexible(
           child: Text(
             '博主蒸馏',
@@ -1513,57 +1691,63 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     );
   }
 
-  Widget _roundtable(List<LocalRow> creators, LocalWorkspaceStore store,
-      String? selectedModel) {
+  Future<void> _openRoundtableChat(
+    List<LocalRow> creators,
+    LocalWorkspaceStore store,
+    String? selectedModel, {
+    bool expanded = false,
+    bool pickExperts = false,
+  }) async {
     Rect? boundsOf(GlobalKey key) {
       final frame = key.currentContext?.findRenderObject();
       if (frame is! RenderBox || !frame.attached || !frame.hasSize) return null;
       return frame.localToGlobal(Offset.zero) & frame.size;
     }
 
-    Future<void> openChat(
-        {bool expanded = false, bool pickExperts = false}) async {
-      if (_chatExpanded != null) return;
-      final duration = CreatorRoundtableChat.transitionDuration(context);
-      if (!pickExperts) setState(() => _chatExpanded = expanded);
-      Future<void>? transitionCompleted;
-      try {
-        await showDialog<void>(
-          context: context,
-          useSafeArea: false,
-          barrierColor: Colors.transparent,
-          animationStyle: AnimationStyle(
-            duration: duration,
-            reverseDuration: duration,
-          ),
-          builder: (dialogContext) {
-            transitionCompleted = ModalRoute.of<void>(dialogContext)?.completed;
-            return CreatorRoundtableChat(
-              store: store,
-              creators: creators,
-              initiallyExpanded: expanded,
-              expertsOnly: pickExperts,
-              avatarBuilder: roundtableCreatorAvatar,
-              session: _chatSession,
-              stageFrame: () => boundsOf(_stageFrameKey),
-              composerFrame: () => boundsOf(_stageComposerKey),
-              onExpandedChanged: (value) {
-                if (mounted) setState(() => _chatExpanded = value);
-              },
-              onOpenEvidence: (evidence) => _showArchivedWork(store, evidence),
-              resolveModel: (token) =>
-                  _resolveRoundtableModel(selectedModel, token),
-              resolveModelStream: (token) =>
-                  _resolveRoundtableModelStream(selectedModel, token),
-            );
-          },
-        );
-        if (!pickExperts) await transitionCompleted;
-      } finally {
-        if (mounted) setState(() => _chatExpanded = null);
-      }
+    if (_chatExpanded != null) return;
+    final duration = CreatorRoundtableChat.transitionDuration(context);
+    if (!pickExperts) setState(() => _chatExpanded = expanded);
+    Future<void>? transitionCompleted;
+    try {
+      await showDialog<void>(
+        context: context,
+        useSafeArea: false,
+        barrierColor: Colors.transparent,
+        animationStyle: AnimationStyle(
+          duration: duration,
+          reverseDuration: duration,
+        ),
+        builder: (dialogContext) {
+          transitionCompleted = ModalRoute.of<void>(dialogContext)?.completed;
+          return CreatorRoundtableChat(
+            store: store,
+            creators: creators,
+            initiallyExpanded: expanded,
+            expertsOnly: pickExperts,
+            avatarBuilder: roundtableCreatorAvatar,
+            session: _chatSession,
+            stageFrame: () => boundsOf(_stageFrameKey),
+            composerFrame: () => boundsOf(_stageComposerKey),
+            onExpandedChanged: (value) {
+              if (mounted) setState(() => _chatExpanded = value);
+            },
+            onOpenEvidence: (evidence) => _showArchivedWork(store, evidence),
+            resolveModel: (token) =>
+                _resolveRoundtableModel(selectedModel, token),
+            resolveModelStream: (token) =>
+                _resolveRoundtableModelStream(selectedModel, token),
+          );
+        },
+      );
+      if (!pickExperts) await transitionCompleted;
+    } finally {
+      if (mounted) setState(() => _chatExpanded = null);
     }
+  }
 
+  Widget _roundtable(
+      List<LocalRow> creators, LocalWorkspaceStore store, String? selectedModel,
+      {String? studioModel}) {
     final stageButtonStyle = FilledButton.styleFrom(
       fixedSize: const Size.fromHeight(34),
       minimumSize: const Size(0, 34),
@@ -1581,7 +1765,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     );
     final byId = {for (final creator in creators) creator['id']: creator};
     final seats = {
-      for (final (index, id) in _seatIds.indexed)
+      for (final (index, id) in (_previewSeats ?? _seatIds).indexed)
         if (byId[id] case final creator?) index: creator,
     };
     return LayoutBuilder(builder: (context, stage) {
@@ -1590,19 +1774,32 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         key: _stageFrameKey,
         fit: StackFit.expand,
         children: [
-          CreatorRoundtableScene(
-            bottomControlsHeight: hasComposerSpace ? 56 : 0,
-            showZoomControls: _chatExpanded != true,
-            portraits: {
+          if (widget.compactHeader)
+            StudioScene(portraits: {
               for (final seat in seats.entries)
-                seat.key: _seatPortrait(seat.value, seat.key),
-            },
-            badges: {
+                seat.key: _seatPortrait(seat.value, seat.key)
+            }, badges: {
               for (final seat in seats.entries)
-                seat.key: _seatBadge(store, creators, seat.value),
-            },
-          ),
-          if (_chatExpanded != true)
+                seat.key: _seatBadge(store, creators, seat.value)
+            })
+          else
+            CreatorRoundtableScene(
+              bottomControlsHeight: hasComposerSpace ? 56 : 0,
+              showZoomControls: _chatExpanded != true,
+              portraits: {
+                for (final seat in seats.entries)
+                  seat.key: _seatPortrait(seat.value, seat.key),
+              },
+              badges: {
+                for (final seat in seats.entries)
+                  seat.key: _seatBadge(store, creators, seat.value),
+              },
+            ),
+          if (widget.compactHeader &&
+              _chatExpanded == null &&
+              _previewSeats == null)
+            ..._studioActions(creators, store, studioModel, seats)
+          else if (!widget.compactHeader && _chatExpanded != true)
             Positioned(
               top: 12,
               right: 12,
@@ -1628,9 +1825,12 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                 ),
               ),
             ),
-          if (_chatExpanded == null && hasComposerSpace)
+          if (_chatExpanded == null &&
+              hasComposerSpace &&
+              (!widget.compactHeader ||
+                  (creators.isNotEmpty && _previewSeats == null)))
             Positioned(
-              bottom: 12,
+              bottom: widget.compactHeader ? stage.maxHeight * .04 : 12,
               left: 12,
               right: 12,
               child: FutureBuilder<List<LocalRow>>(
@@ -1644,9 +1844,14 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                           expert,
                     ],
                     enabled: creators.isNotEmpty,
-                    onOpen: openChat,
-                    onExperts: () => openChat(pickExperts: true),
-                    onExpand: () => openChat(expanded: true),
+                    onOpen: () =>
+                        _openRoundtableChat(creators, store, selectedModel),
+                    onExperts: () => _openRoundtableChat(
+                        creators, store, selectedModel,
+                        pickExperts: true),
+                    onExpand: () => _openRoundtableChat(
+                        creators, store, selectedModel,
+                        expanded: true),
                   ),
                 ),
               ),
@@ -1751,15 +1956,21 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         _selectedWork = null;
       }
       _selectedCreator = id;
+      _showSync = showLogs;
+      _workSearch.clear();
+      _oldest = false;
       _creatorDetailTab = 0;
       _tab = 1;
     });
   }
 
-  Widget _roundtableTab(List<LocalRow> creators, LocalWorkspaceStore store,
-      String? selectedModel,
+  Widget _roundtableTab(
+      List<LocalRow> creators, LocalWorkspaceStore store, String? selectedModel,
       {String? distillModel}) {
     final effectiveDistillModel = distillModel ?? selectedModel;
+    if (widget.compactHeader) {
+      return _studioTab(creators, store, selectedModel, effectiveDistillModel);
+    }
     return LayoutBuilder(builder: (context, constraints) {
       final railWidth = (constraints.maxWidth * .25).clamp(176.0, 312.0);
       return Padding(
@@ -1824,6 +2035,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     required VoidCallback onExperts,
     required VoidCallback onExpand,
   }) {
+    if (widget.compactHeader) {
+      return _studioComposer(experts, onOpen, onExperts, onExpand);
+    }
     return ConstrainedBox(
       key: _stageComposerKey,
       constraints: const BoxConstraints(maxWidth: 660),
@@ -1860,8 +2074,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                       color: RoundtablePalette.inputFill,
                       borderRadius: BorderRadius.circular(
                           RoundtablePalette.controlRadius),
-                      border:
-                          Border.all(color: RoundtablePalette.inputBorder),
+                      border: Border.all(color: RoundtablePalette.inputBorder),
                     ),
                     child: UiInputField(
                       key: const ValueKey('roundtable-stage-question'),
@@ -1964,6 +2177,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       required VoidCallback onTap}) {
     final selected =
         ready && _chatSession.includesExpert(creator['id'] as String);
+    if (widget.compactHeader) {
+      return _studioBadge(creator, ready, selected, pending, onTap);
+    }
     return Semantics(
       button: true,
       selected: selected,
@@ -2040,7 +2256,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                     ),
                     if (pending)
                       const Text('暂不可问',
-                          style: TextStyle(color: Colors.white70, fontSize: 10)),
+                          style:
+                              TextStyle(color: Colors.white70, fontSize: 10)),
                   ],
                 ),
               ),
@@ -2062,7 +2279,14 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     return _portraitFiles.putIfAbsent(key, () async {
       final service = ref.read(creatorSeatPortraitServiceProvider);
       final root = await ref.read(creatorAssetDirectoryProvider)();
-      return service.load(root, id, avatar, slot);
+      final file = await service.load(root, id, avatar, slot);
+      if (file != null || !widget.compactHeader) return file;
+      for (int i = 0; i < creatorRoundtableMaxSeats; i++) {
+        if (i == slot) continue;
+        final other = await service.load(root, id, avatar, i);
+        if (other != null) return other;
+      }
+      return null;
     });
   }
 
@@ -2548,7 +2772,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       }
     }
 
-    Future<void> assignSeatAndPersist(int assignedSlot, String creatorId) async {
+    Future<void> assignSeatAndPersist(
+        int assignedSlot, String creatorId) async {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       final next = List<String>.generate(
@@ -2766,7 +2991,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
 
                               return ListTile(
                                 contentPadding: EdgeInsets.zero,
-                                leading: roundtableCreatorAvatar(creator, 30),
+                                leading: roundtableCreatorAvatar(
+                                    creator, widget.compactHeader ? 42 : 30),
                                 title: Text('${creator['name']}'),
                                 subtitle:
                                     !hasAvatar ? const Text('暂无公开头像') : null,
@@ -2932,7 +3158,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           ),
           onPressed: onConfigure,
           icon: _creatorChannelIcon(RoundtablePalette.secondary, size: 14),
-          label: const Text('配置渠道', maxLines: 1, overflow: TextOverflow.ellipsis),
+          label: Text(widget.compactHeader ? '平台授权' : '配置渠道',
+              maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
       );
       final addButton = guideTarget(
@@ -2943,7 +3170,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
             padding: const EdgeInsets.symmetric(horizontal: 10),
           ),
           onPressed: onAdd,
-          child: const Text('+ 添加博主', maxLines: 1, overflow: TextOverflow.ellipsis),
+          child: const Text('+ 添加博主',
+              maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
       );
       if (narrow) {
@@ -2969,11 +3197,11 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
             child: Row(children: [
               Flexible(
                 child: Text(
-                  '博主列表',
+                  widget.compactHeader ? '我的博主' : '博主列表',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontSize: 15,
+                    fontSize: widget.compactHeader ? 20 : 15,
                     fontWeight: FontWeight.w700,
                     color: RoundtablePalette.ink,
                   ),
@@ -2982,7 +3210,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
               const SizedBox(width: 6),
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEEF4F7),
+                  color: const Color(0xFF333439),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Padding(
@@ -3001,6 +3229,18 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
               ),
             ]),
           ),
+          if (widget.compactHeader && creators.isNotEmpty)
+            IconButton(
+              tooltip: _checking.isEmpty ? '检查全部博主更新' : '正在检查更新',
+              iconSize: 17,
+              color: RoundtablePalette.secondary,
+              icon: _checking.isEmpty
+                  ? const Icon(Icons.refresh_rounded)
+                  : const CupertinoActivityIndicator(radius: 8),
+              onPressed: _checking.isEmpty
+                  ? () => _checkUpdates(store, creators)
+                  : null,
+            ),
           UiIconButton.custom(
             tooltip: '收起博主列表',
             showTooltip: false,
@@ -3015,72 +3255,98 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
             child: ListView.separated(
           padding: EdgeInsets.zero,
           itemCount: creators.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 6),
+          separatorBuilder: (_, __) => widget.compactHeader
+              ? const Divider(height: 1, indent: 62, color: Colors.white10)
+              : const SizedBox(height: 6),
           itemBuilder: (context, index) {
             final creator = creators[index];
-            final tile = ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-              horizontalTitleGap: 10,
-              visualDensity: VisualDensity.standard,
-              minLeadingWidth: 30,
-              minTileHeight: 50,
-              minVerticalPadding: 4,
-              hoverColor: const Color(0xFFF2F8FA),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              leading: roundtableCreatorAvatar(creator, 30),
-              title: Text('${creator['name']}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    height: 1.4,
-                    fontWeight: FontWeight.w600,
-                    color: RoundtablePalette.ink,
-                  )),
-              subtitle: Row(children: [
-                Tooltip(
-                  message: '抖音',
-                  child: Container(
-                    width: 18,
-                    height: 18,
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: const Color(0xFFE7EEF3)),
-                    ),
-                    child: Image.asset(
-                      ClientAssets.path(
-                          'assets/images/creator_roundtable_douyin.png'),
-                      width: 12,
-                      height: 12,
-                      semanticLabel: '抖音',
-                    ),
+            final news = _updates[creator['id']]?.works.length ?? 0;
+            Widget tile(String? status, {bool showUpdates = false}) => ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  horizontalTitleGap: 10,
+                  visualDensity: VisualDensity.standard,
+                  minLeadingWidth: 30,
+                  minTileHeight: widget.compactHeader ? 68 : 50,
+                  minVerticalPadding: 4,
+                  hoverColor: const Color(0xFF333438),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    '${creator['work_count']} 个作品',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: RoundtablePalette.secondary,
-                    ),
-                  ),
-                ),
-              ]),
-              trailing: const Icon(
-                CupertinoIcons.chevron_right,
-                size: 14,
-                color: Color(0xFFA3B3C2),
-              ),
-              onTap: () => onSelect(creator),
-            );
+                  leading: roundtableCreatorAvatar(
+                      creator, widget.compactHeader ? 42 : 30),
+                  title: Text('${creator['name']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        height: 1.4,
+                        fontWeight: FontWeight.w600,
+                        color: RoundtablePalette.ink,
+                      )),
+                  subtitle: widget.compactHeader
+                      ? Text(
+                          '抖音 · ${creator['work_count'] ?? 0} 个作品',
+                          style: const TextStyle(
+                            color: RoundtablePalette.muted,
+                            fontSize: 12,
+                            height: 1.6,
+                          ),
+                        )
+                      : Row(children: [
+                          Tooltip(
+                            message: '抖音',
+                            child: Container(
+                              width: 18,
+                              height: 18,
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(5),
+                                border:
+                                    Border.all(color: const Color(0xFFE7EEF3)),
+                              ),
+                              child: Image.asset(
+                                ClientAssets.path(
+                                    'assets/images/creator_roundtable_douyin.png'),
+                                width: 12,
+                                height: 12,
+                                semanticLabel: '抖音',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '${creator['work_count']} 个作品',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: RoundtablePalette.secondary,
+                              ),
+                            ),
+                          ),
+                        ]),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (widget.compactHeader &&
+                        (status != null || (showUpdates && news > 0))) ...[
+                      Text(
+                        status ?? '$news 条待同步',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: status == null
+                              ? _mint
+                              : RoundtablePalette.secondary,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    const Icon(CupertinoIcons.chevron_right,
+                        size: 14, color: RoundtablePalette.muted),
+                  ]),
+                  onTap: () => onSelect(creator),
+                );
             final sourceAccountId = creator['source_account_id'];
             final progress = creator['channel'] == 'douyin'
                 ? _backgroundImports[sourceAccountId]?.status
@@ -3101,7 +3367,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
 
   Widget _creatorRailItem(
     LocalRow creator,
-    Widget tile,
+    Widget Function(String? status, {bool showUpdates}) tile,
     ValueNotifier<CreatorImportStatus>? importProgress, {
     required LocalWorkspaceStore store,
     required String? model,
@@ -3120,7 +3386,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         minimumSize: const Size(0, 26),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-        backgroundColor: Colors.white,
+        backgroundColor: RoundtablePalette.surface,
         foregroundColor: colors.buttonFg,
         side: BorderSide(color: colors.buttonBorder),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
@@ -3142,7 +3408,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            tile,
+            tile(null),
             Divider(height: 1, thickness: 1, color: colors.divider),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
@@ -3159,6 +3425,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       required String actionLabel,
       required VoidCallback? onAction,
     }) {
+      // The drawer shows one short status. Resume and review live in detail.
+      if (widget.compactHeader) return tile(label.split(' · ').first);
       final theme = Theme.of(context);
       final colors = _creatorStatusColors(tone);
       return wrapGroupedCard(
@@ -3210,7 +3478,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         future: _readCreatorRailJobs(store, id),
         builder: (context, snapshot) {
           final state = snapshot.data;
-          if (state == null) return tile;
+          if (state == null) return tile(null);
           if (state.pendingImport case final pending?) {
             final stage = _importStage(pending['stage']);
             if (_isDistillModelSetupError('${pending['error'] ?? ''}')) {
@@ -3266,7 +3534,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
               onAction: onOpenDetail,
             );
           }
-          if (state.expert == null && state.pendingSync != null) {
+          if (state.pendingSync != null &&
+              (widget.compactHeader || state.expert == null)) {
             return buildGroupedStatus(
               label: '同步未完成',
               tone: _CreatorRailTone.error,
@@ -3274,7 +3543,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
               onAction: onOpenDetail,
             );
           }
-          if (state.expert == null) {
+          if (state.expert == null && !widget.compactHeader) {
             return buildGroupedStatus(
               label: '已暂停',
               tone: _CreatorRailTone.warning,
@@ -3285,7 +3554,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                       _resumeCreatorFromList(store, creator, null, model)),
             );
           }
-          return tile;
+          return tile(null, showUpdates: true);
         },
       );
     }
@@ -3296,7 +3565,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       if (_mediaActivity[id] case final activity?) {
         label = activity.transcription == null
             ? '归档中'
-            : activity.archiveDone ? '转写中' : '归档与转写中';
+            : activity.archiveDone
+                ? '转写中'
+                : '归档与转写中';
       } else if (run != null) {
         final status = run.status;
         label = status.contains('转写') || status.contains('逐字稿')
@@ -3428,7 +3699,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   Future<void> _configureChannel() async {
     await showRoundtableDialog<void>(
       context: context,
-      builder: (_) => const _AddDouyinCreatorDialog(channelOnly: true),
+      builder: (_) => _AddDouyinCreatorDialog(
+          channelOnly: true, studio: widget.compactHeader),
     );
   }
 
@@ -3441,6 +3713,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           selected == null ? null : _worksFor(store, selected['id'] as String),
       builder: (context, snapshot) {
         final works = snapshot.data;
+        if (compact && selected != null && works != null) {
+          return _library(selected, works, store, model, backTooltip);
+        }
         final header = Padding(
           padding: EdgeInsets.fromLTRB(
             0,
@@ -3494,7 +3769,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFEEF4F7),
+                            color: const Color(0xFF333439),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
@@ -3609,7 +3884,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                 ),
                 DecoratedBox(
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF0F4F8),
+                    color: const Color(0xFF323239),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: const Padding(
@@ -3634,14 +3909,14 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
             if (index > 0) const SizedBox(height: 4),
             Material(
               color: item['id'] == work['id']
-                  ? const Color(0xFFDEF4F8)
+                  ? const Color(0xFF254741)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(9),
               clipBehavior: Clip.antiAlias,
               child: ListTile(
                 selected: item['id'] == work['id'],
                 selectedColor: RoundtablePalette.selectedInk,
-                hoverColor: const Color(0xFFF2F8FA),
+                hoverColor: const Color(0xFF333438),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(9),
                 ),
@@ -3779,7 +4054,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         ButtonStyle tonedActionButton(_CreatorRailTone tone) {
           final colors = _creatorStatusColors(tone);
           return roundtableSecondaryButtonStyle(minHeight: 30).copyWith(
-            backgroundColor: const WidgetStatePropertyAll(Colors.white),
+            backgroundColor:
+                const WidgetStatePropertyAll(RoundtablePalette.surface),
             foregroundColor: WidgetStatePropertyAll(colors.buttonFg),
             side:
                 WidgetStatePropertyAll(BorderSide(color: colors.buttonBorder)),
@@ -3914,8 +4190,12 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                             : () {
                                 _openCreatorWorks(creator, showLogs: true);
                                 unawaited(_distillCreator(
-                                  store, creator, works, model,
-                                  retry: task, resumeWithDefault: true,
+                                  store,
+                                  creator,
+                                  works,
+                                  model,
+                                  retry: task,
+                                  resumeWithDefault: true,
                                 ));
                               },
                     child: Text(synced ? '重试知识更新' : '继续蒸馏'),
@@ -4253,7 +4533,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   }
 
   Future<RoundtableModel> _resolveRoundtableModel(
-      String? selection, CancelToken cancel) async {
+      String? selection, CancelToken cancel, {List<String> frames = const []}) async {
     if (selection == null) {
       throw const CreatorWorkflowException('请先在「配置」中启用可用模型。');
     }
@@ -4287,6 +4567,17 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       },
       complete: (instruction, data) async {
         try {
+          if (frames.isNotEmpty) {
+            return await client.completeWithFrames(
+                provider: provider,
+                protocol: protocol,
+                model: model.modelId,
+                apiKey: key,
+                system: instruction,
+                messages: [{'role': 'user', 'content': jsonEncode(data)}],
+                cancelToken: cancel,
+                frames: frames);
+          }
           return await runCreatorWithRetry(
             () => client.complete(
                 provider: provider,
@@ -5026,7 +5317,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           distillCancel?.isCancelled == true;
       final message = (pausing ? '正在暂停…' : null) ??
           (activity?.archiveDone == true ? activity?.transcription : null) ??
-          activity?.archive ?? activity?.transcription ??
+          activity?.archive ??
+          activity?.transcription ??
           (importRunning ? liveImport?.message : null) ??
           (pendingStage == null
               ? null
@@ -5036,7 +5328,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           run?.status ??
           (mediaRunning ? (_mediaMessages[id] ?? _expertMessages[id]) : null) ??
           (importRunning ? backgroundImport?.value.message : null) ??
-          (importPaused ? '已暂停 · ${liveImport!.activeStage.stepLabel}' : null) ??
+          (importPaused
+              ? '已暂停 · ${liveImport!.activeStage.stepLabel}'
+              : null) ??
           (portraitRunning
               ? (backgroundImport?.value.portrait?.message ?? '正在后台生成圆桌形象…')
               : null) ??
@@ -5045,30 +5339,53 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           (pausedExpert ? '已暂停 · 蒸馏专家' : null) ??
           _syncMessages[id] ??
           (date == null ? '尚未同步' : '已同步作品');
-      final action = failure == null
-          ? _syncLabel(creator)
-          : failure.requiresLogin
-              ? '重新授权'
-              : '重试';
+      final canCheck = widget.compactHeader &&
+          jobs?.pendingSync == null &&
+          failure == null &&
+          pendingImport == null;
+      final news = _updates[id]?.works.length ?? 0;
+      final hasNew = news > 0;
+      final resumeLabel =
+          widget.compactHeader && pendingStage == CreatorImportStage.downloading
+              ? '继续归档'
+              : pendingStage?.resumeLabel;
+      final action = canCheck
+          ? (_checking.isNotEmpty
+              ? '检查中…'
+              : hasNew
+                  ? '查看更新（$news）'
+                  : '检查更新')
+          : failure == null
+              ? _syncLabel(creator)
+              : failure.requiresLogin
+                  ? '重新授权'
+                  : '重试';
       final visualStatus = switch ((isProcessing, pendingImport?['status'])) {
         (true, _) => CreatorSyncVisualStatus.running,
         (false, _) when importPaused => CreatorSyncVisualStatus.paused,
         (false, 'paused' || 'interrupted') => CreatorSyncVisualStatus.paused,
         (false, null) when pausedExpert => CreatorSyncVisualStatus.paused,
-        _ when pendingImport != null || failure != null || syncCardImportFailed =>
+        _
+            when pendingImport != null ||
+                failure != null ||
+                syncCardImportFailed =>
           CreatorSyncVisualStatus.failed,
         _ when date != null => CreatorSyncVisualStatus.success,
         _ => CreatorSyncVisualStatus.idle,
       };
       final subtitleParts = <String>[
+        if (widget.compactHeader && hasNew && pendingImport != null)
+          '另有 $news 个新作品，完成当前任务后可更新',
         if (activity == null) ...[
           if (run?.savedSummary case final summary?) summary,
           if (date != null) '最近完成 ${date.month} 月 ${date.day} 日 $time',
           if (_visibleMediaSummary(_mediaMessages[id]) case final media?
-              when media != message) media,
+              when media != message)
+            media,
         ] else ...[
           if (activity.transcription case final transcription?
-              when transcription != message) transcription,
+              when transcription != message)
+            transcription,
         ],
       ];
       final subtitle = activity != null || subtitleParts.isNotEmpty
@@ -5102,7 +5419,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       }).toList();
       if (isProcessing) {
         final parallelTranscription = activity != null &&
-                !activity.archiveDone && activity.archive == message
+                !activity.archiveDone &&
+                activity.archive == message
             ? activity.transcription
             : null;
         final current = history.lastOrNull;
@@ -5159,6 +5477,15 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           run.savedSummary == null;
       final stoppingSync = run != null && run.cancelled && !run.finished;
 
+      if (widget.compactHeader &&
+          !_showSync &&
+          canCheck &&
+          !isProcessing &&
+          !importPaused &&
+          !syncCardImportFailed &&
+          !pausedExpert) {
+        return _syncKnowledgeActions(store, creator, works, model);
+      }
       return CreatorSyncStatusBar(
         status: visualStatus,
         statusLabel: message,
@@ -5166,7 +5493,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         actionKey: const ValueKey('roundtable-sync-action'),
         actionLabel: importRunning || distillRunning
             ? (pausing ? '正在暂停…' : '暂停')
-            : pendingStage?.resumeLabel ??
+            : resumeLabel ??
                 (run == null ? action : (stoppingSync ? '正在停止…' : '停止同步')),
         progress: processingProgress(),
         logs: logs,
@@ -5184,13 +5511,15 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                   }
                 }),
         onAction: importRunning || distillRunning
-            ? (pausing ? null : () {
-                if (importRunning) {
-                  importRun?.pause();
-                } else if (distillCancel != null) {
-                  setState(() => distillCancel.cancel());
-                }
-              })
+            ? (pausing
+                ? null
+                : () {
+                    if (importRunning) {
+                      importRun?.pause();
+                    } else if (distillCancel != null) {
+                      setState(() => distillCancel.cancel());
+                    }
+                  })
             : pendingImport != null
                 ? () => _openCreatorImport(
                     store, creator['source_account_id'] as String, model,
@@ -5201,7 +5530,14 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                             _mediaJobs.containsKey(id) ||
                             creator['channel'] != 'douyin'
                         ? null
-                        : () => _syncCreator(creator, store, model)),
+                        : canCheck
+                            ? (_checking.isNotEmpty
+                                ? null
+                                : () => hasNew
+                                    ? _reviewUpdates(store, creator, model)
+                                    : _checkUpdates(store, [creator],
+                                        review: true, model: model))
+                            : () => _syncCreator(creator, store, model)),
         footer: liveImport?.needsModel == true ||
                 (pendingImport != null &&
                     _isDistillModelSetupError(
@@ -5214,8 +5550,19 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                     !importRunning &&
                     (pendingImport == null ||
                         pendingImport['stage'] == 'analyzing')
-                ? _syncKnowledgeActions(store, creator, works, model,
-                    pendingImport: pendingImport)
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                        if (canCheck && !isProcessing && !widget.compactHeader)
+                          Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                  onPressed: () =>
+                                      _syncCreator(creator, store, model),
+                                  child: const Text('补同步历史作品'))),
+                        _syncKnowledgeActions(store, creator, works, model,
+                            pendingImport: pendingImport)
+                      ])
                 : null,
       );
     }
@@ -5588,6 +5935,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       Set<String>? workIds,
       CancelToken? cancellation,
       Future<void> Function()? onDownloadsComplete,
+      ValueChanged<_SyncCount>? onCount,
       bool requireMedia = false,
       bool resuming = false,
       int archivedWorks = 0,
@@ -5622,6 +5970,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
 
     void reportArchive(String message) {
       if (!mounted || cancel.isCancelled) return;
+      if (activity.archiveTotal > 0 && !activity.archiveDone) {
+        onCount?.call((stage: CreatorImportStage.downloading,
+          done: activity.archiveProcessed, total: activity.archiveTotal));
+      }
       setState(() => activity.archive = message);
       sync?.refreshMediaProgress();
       onProgress?.call(message);
@@ -5674,6 +6026,11 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
 
       void reportTranscriptionCount() {
         if (videos.isEmpty) return;
+        // Transcription can start before the last video is archived.
+        if (!hasRemoteMedia || activity.archiveDone) {
+          onCount?.call((stage: CreatorImportStage.transcribing,
+            done: savedTranscripts, total: videos.length));
+        }
         activity.transcriptionCount = '逐字稿提取 $savedTranscripts / ${videos.length} 条';
         activity.transcriptionProgress = savedTranscripts / videos.length;
         final failed = transcription.failed;
@@ -6052,7 +6409,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
 
   Widget _workThumbnail(LocalRow work) {
     const size = 48.0;
-    final metadata = jsonDecode(work['metadata'] as String? ?? '{}') as Map;
+    final metadata = _creatorWorkMetadata(work);
     final firstImage = (metadata['images'] as List? ?? const [])
         .whereType<String>()
         .firstOrNull;
@@ -6135,11 +6492,27 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                 const XTypeGroup(label: '字幕', extensions: ['srt', 'vtt']),
             ]);
       if (!mounted || file == null) return;
+      if ((work['transcript'] as String? ?? '').trim().isNotEmpty) {
+        final proceed = await showRoundtableDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(media ? '重新转写这条作品？' : '替换已有逐字稿？'),
+            content: Text(media ? '转写成功后将覆盖整篇逐字稿和手动校对内容。转写失败会保留原稿。' : '导入成功后将覆盖当前逐字稿和时间点。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(media ? '重新转写' : '导入字幕')),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
       final List<CreatorSubtitle> cues;
       var source = 'local_subtitle';
       if (media) {
         transcriber = CreatorMediaTranscriber();
         _transcriber = transcriber;
+        _transcribingWorkId = work['id'] as String;
         final result = await transcriber.transcribe(
           media: file.path,
           progress: (message) {
@@ -6155,6 +6528,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         cues = parseCreatorSubtitles(await file.readAsString());
       }
       if (!mounted) return;
+      if (cues.isEmpty || cues.every((cue) => isCreatorPromptEcho(cue.text))) {
+        throw const FormatException('未提取到有效人声或字幕，已保留原稿。');
+      }
       await store.saveCreatorTranscript(
         workId: work['id'] as String,
         sourceVersion: work['source_version'] as int,
@@ -6187,6 +6563,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       if (mounted) {
         setState(() {
           _importingSubtitles = false;
+          _transcribingWorkId = null;
           _transcriptionProgress = null;
         });
       }
@@ -6211,7 +6588,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       );
 
   String _workType(LocalRow work) {
-    final metadata = jsonDecode(work['metadata'] as String? ?? '{}') as Map;
+    final metadata = _creatorWorkMetadata(work);
     if ((metadata['images'] as List?)?.isNotEmpty == true ||
         creatorArticleParagraphs(metadata).isNotEmpty ||
         Uri.tryParse('${work['source_url']}')?.path.startsWith('/note/') ==
@@ -6226,7 +6603,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
 
   String _workSubtitle(LocalRow work) {
     final kind = _workType(work);
-    final metadata = jsonDecode(work['metadata'] as String? ?? '{}') as Map;
+    final metadata = _creatorWorkMetadata(work);
     final duration = metadata['duration_ms'];
     return duration is int && duration > 0 && kind != '图文'
         ? '$kind · ${_shortWorkTime(duration)}'
@@ -6237,7 +6614,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       {bool readOnly = false, int? highlightedParagraph}) {
     final theme = Theme.of(context);
     final transcript = work['transcript'] as String? ?? '';
-    final metadata = jsonDecode(work['metadata'] as String? ?? '{}') as Map;
+    final metadata = _creatorWorkMetadata(work);
     final archivedMedia = creatorArchivedMediaName(metadata);
     final images =
         (metadata['images'] as List? ?? const []).whereType<String>().toList();
@@ -6351,7 +6728,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: transcript.isEmpty
-                            ? const Color(0xFF0099B3)
+                            ? const Color(0xFF85F8D6)
                             : const Color(0xFF1C9C5E),
                       ),
                     ),
@@ -6522,9 +6899,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           const SizedBox(height: 12),
           Container(
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FBFC),
+              color: const Color(0xFF1B1B1E),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE7EFF4)),
+              border: Border.all(color: const Color(0xFF404047)),
             ),
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -6538,97 +6915,95 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                         )),
                     const SizedBox(height: 6),
                   ],
-                  if (_transcriptionProgress case final String progress) ...[
+                  if (_progressForWork(work) case final String progress) ...[
                     const LinearProgressIndicator(),
-                      Text(progress),
-                    ],
-                    if (!readOnly &&
-                        kind != '图文' &&
-                        archivedMedia != null &&
-                        transcript.isEmpty &&
-                        cues.isEmpty &&
-                        _transcriptionProgress == null) ...[
-                      const Text('可在上方补齐逐字稿并蒸馏，也可展开「补充资料」手动转写。'),
-                      const SizedBox(height: 6),
-                    ],
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: (MediaQuery.sizeOf(context).height * .42)
-                            .clamp(160.0, 360.0),
-                      ),
-                      child: SingleChildScrollView(
-                        key: ValueKey('roundtable-transcript-${work['id']}'),
-                        primary: false,
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (readOnly || cues.isEmpty)
-                              SelectableText(
-                                  transcript.isEmpty ? '暂无逐字稿' : transcript)
-                            else
-                              for (final cue in cues)
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 4),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      SizedBox(
-                                        width: 54,
-                                        height: 22.4,
-                                        child: Center(
-                                          child: Container(
-                                            width: 54,
-                                            alignment: Alignment.center,
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 5, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFEAF3F6),
-                                              borderRadius:
-                                                  BorderRadius.circular(5),
-                                            ),
-                                            child: Text(
-                                              _shortWorkTime(
-                                                  cue['start_ms'] as int),
-                                              style: const TextStyle(
-                                                fontFamily: 'monospace',
-                                                fontSize: 11.5,
-                                                height: 1.0,
-                                                leadingDistribution:
-                                                    TextLeadingDistribution
-                                                        .even,
-                                                fontFeatures: [
-                                                  FontFeature.tabularFigures(),
-                                                ],
-                                                color: Color(0xFF5B7688),
-                                              ),
+                    Text(progress),
+                  ],
+                  if (!readOnly &&
+                      kind != '图文' &&
+                      archivedMedia != null &&
+                      transcript.isEmpty &&
+                      cues.isEmpty &&
+                      _progressForWork(work) == null) ...[
+                    const Text('可在上方补齐逐字稿并蒸馏，也可展开「补充资料」手动转写。'),
+                    const SizedBox(height: 6),
+                  ],
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: (MediaQuery.sizeOf(context).height * .42)
+                          .clamp(160.0, 360.0),
+                    ),
+                    child: SingleChildScrollView(
+                      key: ValueKey('roundtable-transcript-${work['id']}'),
+                      primary: false,
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (readOnly || cues.isEmpty)
+                            SelectableText(
+                                transcript.isEmpty ? '暂无逐字稿' : transcript)
+                          else
+                            for (final cue in cues)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SizedBox(
+                                      width: 54,
+                                      height: 22.4,
+                                      child: Center(
+                                        child: Container(
+                                          width: 54,
+                                          alignment: Alignment.center,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 5, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF283D39),
+                                            borderRadius:
+                                                BorderRadius.circular(5),
+                                          ),
+                                          child: Text(
+                                            _shortWorkTime(
+                                                cue['start_ms'] as int),
+                                            style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 11.5,
+                                              height: 1.0,
+                                              leadingDistribution:
+                                                  TextLeadingDistribution.even,
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                              color: Color(0xFF85F8D6),
                                             ),
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: SelectableText(
-                                          cue['text'] as String,
-                                          style: const TextStyle(
-                                            fontSize: 14,
-                                            height: 1.6,
-                                            leadingDistribution:
-                                                TextLeadingDistribution.even,
-                                            color: Color(0xFF223244),
-                                          ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: SelectableText(
+                                        cue['text'] as String,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          height: 1.6,
+                                          leadingDistribution:
+                                              TextLeadingDistribution.even,
+                                          color: Color(0xFFEDECEF),
                                         ),
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
-                          ],
-                        ),
+                              ),
+                        ],
                       ),
                     ),
-                  ]),
+                  ),
+                ]),
           ),
         ],
         if (!readOnly && !playing) ...[
@@ -6676,8 +7051,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                           ? null
                           : () => _archiveWorkMedia(store, work),
                       icon: const Icon(CupertinoIcons.film, size: 13),
-                      label: Text(
-                          archivedMedia == null ? '归档本地音视频' : '更换归档媒体'),
+                      label: Text(archivedMedia == null ? '归档本地音视频' : '更换归档媒体'),
                     ),
                   if (!readOnly && archivedMedia != null)
                     OutlinedButton.icon(
@@ -6892,7 +7266,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     if (!mounted) return;
     final metadata = work == null
         ? const <String, dynamic>{}
-        : jsonDecode(work['metadata'] as String? ?? '{}') as Map;
+        : _creatorWorkMetadata(work);
     final archivedMedia = creatorArchivedMediaName(metadata);
     final kind = work == null ? '' : _workType(work);
     final workTitle =
@@ -6932,6 +7306,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                   key: ValueKey(archivedMedia),
                   title: dialogTitle,
                   name: archivedMedia,
+                  startMs: (evidence['start_ms'] as num?)?.toInt(),
                   audio: kind == '音频',
                   read: _mediaFile,
                   showHeader: false,
@@ -7039,7 +7414,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         cached.scopeKey == scopeKey) {
       return cached.rows;
     }
-    final rows = _readCreatorExperts(store, creators);
+    final rows = _readCreatorExperts(store, creators).then(withLocalTopics);
     _knowledgeExpertRead = (
       store: store,
       revision: _revision,
@@ -7049,510 +7424,305 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     return rows;
   }
 
-  Future<List<LocalRow>> _creatorAssetsFor(LocalWorkspaceStore store) {
+  Future<List<_AssetEntry>> _creatorAssetsFor(
+      LocalWorkspaceStore store, String? scopedId) {
     final cached = _assetListRead;
     if (cached != null &&
         identical(cached.store, store) &&
+        cached.scopedId == scopedId &&
         cached.revision == _assetRevision) {
-      return cached.rows;
+      return cached.cards;
     }
-    final rows = store.creatorAssets();
-    _assetListRead = (store: store, revision: _assetRevision, rows: rows);
-    return rows;
+    Future<List<_AssetEntry>> readRecords() async {
+      final files = await store.creatorAssets();
+      final result = <_AssetEntry>[];
+      void add(LocalRow row, bool pending) {
+        if (scopedId != null &&
+            !creatorAssetSnapshotMatchesCreator(
+                row['source_snapshot'] as String?, scopedId,
+                exactSingle: pending)) {
+          return;
+        }
+        final kind = CreatorAssetKind.values
+            .where((k) => row['kind'] == (pending ? 'asset-${k.name}' : k.name))
+            .firstOrNull;
+        if (kind != null) result.add(_AssetEntry(kind, row, pending: pending));
+      }
+
+      for (final file in files) {
+        add(file, false);
+      }
+      try {
+        for (final job in await store.resumableAssetHeaders()) {
+          add(job, true);
+        }
+      } catch (e) {
+        debugPrint('无法读取未完成的生成任务: $e');
+      }
+      result.sort((a, b) => b.time.compareTo(a.time));
+      return result;
+    }
+
+    final cards = readRecords();
+    _assetListRead = (
+      store: store,
+      revision: _assetRevision,
+      scopedId: scopedId,
+      cards: cards
+    );
+    return cards;
   }
 
-  Widget _knowledge(LocalWorkspaceStore store, List<LocalRow> creators,
-      String? selectedModel,
+  Widget _knowledge(
+      LocalWorkspaceStore store, List<LocalRow> creators, String? selectedModel,
       {LocalRow? scopedCreator, String? distillModel}) {
     final effectiveDistillModel = distillModel ?? selectedModel;
-    final theme = Theme.of(context);
-    final frame = roundtableCardDecoration();
     final scopedId = scopedCreator?['id'] as String?;
     final published = _knowledgeExpertsFor(store, creators, scopedId);
-    final assetList = _creatorAssetsFor(store);
-    final graphHeight =
-        (MediaQuery.sizeOf(context).height * 0.56).clamp(480.0, 620.0);
-    return ListView(padding: const EdgeInsets.fromLTRB(0, 0, 0, 20), children: [
-      Container(
-          decoration: frame,
-          clipBehavior: Clip.antiAlias,
-          child: FutureBuilder<List<LocalRow>>(
-            future: published,
-            builder: (context, state) {
-              Widget emptyTitle() => Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    child: Text(
-                      '知识图谱',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: RoundtablePalette.ink,
-                      ),
-                    ),
-                  );
-              if (state.hasError) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    emptyTitle(),
-                    const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text('无法读取知识图谱数据。')),
-                  ],
-                );
-              }
-              final experts = state.data;
-              if (experts == null) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    emptyTitle(),
-                    const Center(child: LinearProgressIndicator()),
-                  ],
-                );
-              }
-              if (experts.isNotEmpty) {
-                return SizedBox(
-                    height: graphHeight,
-                    child: CreatorRoundtableGraph(
-                      key: ValueKey('graph-${scopedId ?? 'all'}'),
-                      title: '知识图谱',
-                      experts: experts,
-                      onOpenWork: (creatorId, evidence) => _showArchivedWork(
-                          store, evidence,
-                          creatorId: creatorId),
-                    ));
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  emptyTitle(),
-                  SizedBox(
-                      height: 210,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text('暂无知识图谱',
-                              style: TextStyle(fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 8),
-                          Text(scopedCreator != null
-                              ? '当前博主的作品完成蒸馏后，这里会展示主题和关联作品。'
-                              : '蒸馏博主后，这里会展示提炼出的主题和关联作品。'),
-                          const SizedBox(height: 10),
-                          if (scopedCreator != null)
-                            OutlinedButton(
-                              style: roundtableSecondaryButtonStyle(),
-                              onPressed: () =>
-                                  setState(() => _creatorDetailTab = 0),
-                              child: const Text('查看作品'),
-                            )
-                          else
-                            FilledButton(
-                              style: roundtablePrimaryButtonStyle(),
-                              onPressed: () =>
-                                  _addCreator(store, effectiveDistillModel),
-                              child: const Text('前往添加博主'),
-                            ),
-                        ],
-                      )),
-                ],
-              );
+    final cards = _creatorAssetsFor(store, scopedId);
+
+    Future<void> generate(
+        CreatorAssetKind kind, AssetRange range, LocalRow? job) async {
+      if (_assetEditor != null) {
+        if (_minimized) _showNotice('当前任务还在生成，请完成后再新建。');
+        setState(() => _minimized = false);
+        return;
+      }
+      LocalRow? resume;
+      if (job != null) {
+        try {
+          resume = await store.lastResumableCreatorAssetJob(kind.name,
+              id: job['id'] as String);
+        } catch (_) {
+          if (mounted) _showNotice('无法读取任务，请重试。');
+          return;
+        }
+        if (!mounted || _assetEditor != null) return;
+        if (resume == null) {
+          setState(() => _assetRevision++);
+          _showNotice('任务状态已变化，记录已刷新。');
+          return;
+        }
+      }
+      final all = await published;
+      if (!mounted || _assetEditor != null) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() {
+        _minimized = false;
+        _assetEditor = CreatorAssetDialog(
+            kind: kind,
+            experts: range.sources,
+            store: store,
+            canGenerate: selectedModel != null && range.sources.isNotEmpty,
+            scopedCreator: scopedCreator,
+            resumeJob: resume,
+            available: all,
+            initialRange: range,
+            minimize: () => setState(() => _minimized = true),
+            onRunning: (title, ids, id) {
+              if (!mounted) return;
+              setState(() {
+                _generating = title == null
+                    ? null
+                    : _AssetEntry(
+                        kind, {'title': title, 'id': id, 'authors': ids},
+                        running: true);
+                _minimized = title != null;
+              });
             },
-          )),
-      const SizedBox(height: 18),
-      Text(
-        '资产工作台',
-        style: theme.textTheme.titleMedium?.copyWith(
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
-          color: RoundtablePalette.ink,
-        ),
-      ),
-      const SizedBox(height: 10),
-      LayoutBuilder(builder: (context, size) {
-        final columns = size.maxWidth >= 660 ? 3 : 1;
-        Widget buildCard(CreatorAssetKind kind) => Container(
-              decoration: frame,
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    CreatorAssetCover(kind: kind),
-                    Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        child: Row(children: [
-                          Expanded(
-                              child: Text(
-                                  scopedCreator != null
-                                      ? '博主${kind.label}'
-                                      : kind.label,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: RoundtablePalette.ink,
-                                  ))),
-                          FutureBuilder<List<LocalRow>>(
-                              future: published,
-                              builder: (context, snapshot) {
-                                return FilledButton.icon(
-                                  style: roundtablePrimaryButtonStyle(
-                                      minHeight: 32),
-                                  key: ValueKey('creator-generate-${kind.name}'),
-                                  onPressed: () async {
-                                    final experts = snapshot.hasData
-                                        ? snapshot.data!
-                                        : await published;
-                                    final canGenerate = selectedModel != null &&
-                                        experts.isNotEmpty;
-                                    if (!context.mounted) return;
-                                    final created =
-                                        await showRoundtableDialog<LocalRow>(
-                                      context: context,
-                                      barrierDismissible: false,
-                                      builder: (_) => CreatorAssetDialog(
-                                        kind: kind,
-                                        experts: experts,
-                                        store: store,
-                                        canGenerate: canGenerate,
-                                        scopedCreator: scopedCreator,
-                                        resolveOriginalModel: (model, token) =>
-                                            _resolveRoundtableModel(
-                                          jsonEncode([
-                                            model['provider_id'],
-                                            model['model_id'],
-                                          ]),
-                                          token,
-                                        ),
-                                        resolveModel: (token) =>
-                                            _resolveRoundtableModel(
-                                          selectedModel,
-                                          token,
-                                        ),
-                                      ),
-                                    );
-                                    if (mounted && created != null) {
-                                      setState(() => _assetRevision++);
-                                      await _openAsset(
-                                        created,
-                                        kind,
-                                        export: false,
-                                      );
-                                    }
-                                  },
-                                  icon: const Icon(
-                                    Icons.auto_awesome_rounded,
-                                    size: 14,
-                                  ),
-                                  label: const Text('开始生成'),
-                                );
-                              }),
-                        ])),
-                    const Divider(height: 1, color: Color(0xFFF0F5F6)),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              '最近生成',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 11.5,
-                                color: RoundtablePalette.muted,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            FutureBuilder<List<LocalRow>>(
-                                future: assetList,
-                                builder: (context, snapshot) {
-                                  final rows = snapshot.data?.where((asset) {
-                                    if (asset['kind'] != kind.name) {
-                                      return false;
-                                    }
-                                    if (scopedId == null) return true;
-                                    return creatorAssetSnapshotMatchesCreator(
-                                      asset['source_snapshot'] as String?,
-                                      scopedId,
-                                    );
-                                  }).toList();
-                                  if (snapshot.hasError) {
-                                    return const Padding(
-                                      padding:
-                                          EdgeInsets.symmetric(vertical: 8),
-                                      child: Text(
-                                        '无法读取生成记录',
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: RoundtablePalette.muted,
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                  if (rows == null) {
-                                    return const Padding(
-                                      padding:
-                                          EdgeInsets.symmetric(vertical: 10),
-                                      child: LinearProgressIndicator(
-                                          minHeight: 3),
-                                    );
-                                  }
-                                  if (rows.isEmpty) {
-                                    return Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 10),
-                                      child: Text(
-                                        '暂无已生成${kind.label}',
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          color: RoundtablePalette.muted,
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                  final recent = rows.take(2).toList();
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      for (final (i, row)
-                                          in recent.indexed) ...[
-                                        if (i > 0)
-                                          const Divider(
-                                              height: 1,
-                                              color: Color(0xFFF0F5F6)),
-                                        _assetRow(row, kind),
-                                      ],
-                                      const SizedBox(height: 6),
-                                      const Divider(
-                                          height: 1, color: Color(0xFFF0F5F6)),
-                                      const SizedBox(height: 6),
-                                      Row(children: [
-                                        Expanded(
-                                          child: Text(
-                                            '共 ${rows.length} 项',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: RoundtablePalette.muted,
-                                              fontFeatures: [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        TextButton(
-                                          style: ButtonStyle(
-                                            minimumSize:
-                                                const WidgetStatePropertyAll(
-                                                    Size(0, 28)),
-                                            padding:
-                                                const WidgetStatePropertyAll(
-                                              EdgeInsets.symmetric(
-                                                  horizontal: 8),
-                                            ),
-                                            tapTargetSize: MaterialTapTargetSize
-                                                .shrinkWrap,
-                                            visualDensity:
-                                                VisualDensity.standard,
-                                            foregroundColor:
-                                                const WidgetStatePropertyAll(
-                                                    RoundtablePalette.accent),
-                                            backgroundColor:
-                                                WidgetStateProperty.resolveWith(
-                                              (states) => states.contains(
-                                                      WidgetState.hovered)
-                                                  ? RoundtablePalette.soft
-                                                  : Colors.transparent,
-                                            ),
-                                            overlayColor:
-                                                const WidgetStatePropertyAll(
-                                                    Colors.transparent),
-                                            shape: WidgetStatePropertyAll(
-                                              RoundedRectangleBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(7),
-                                              ),
-                                            ),
-                                            textStyle:
-                                                const WidgetStatePropertyAll(
-                                              TextStyle(
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          key: ValueKey(
-                                              'creator-more-${kind.name}'),
-                                          onPressed: () =>
-                                              _showAssetList(kind, rows),
-                                          child: const Text('查看更多'),
-                                        ),
-                                      ]),
-                                    ],
-                                  );
-                                }),
-                          ],
-                        ),
-                      ),
-                  ]),
-            );
-        if (columns == 3) {
-          return IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (index, kind) in CreatorAssetKind.values.indexed) ...[
-                  if (index > 0) const SizedBox(width: 14),
-                  Expanded(child: buildCard(kind)),
-                ],
-              ],
+            onDismiss: (created) {
+              if (!mounted) return;
+              final open = !_minimized;
+              setState(() {
+                _assetEditor = null;
+                _minimized = false;
+                _generating = null;
+                _assetRevision++;
+              });
+              if (created != null) {
+                if (open) {
+                  _openAsset(created, kind, export: false);
+                } else {
+                  _showNotice('「${created["title"]}」已生成，点击记录可预览。');
+                }
+              }
+            },
+            resolveOriginalModel: (model, token) => _resolveRoundtableModel(
+                jsonEncode([model['provider_id'], model['model_id']]), token),
+            resolveModel: (token) =>
+                _resolveRoundtableModel(selectedModel, token));
+      });
+    }
+
+    return FutureBuilder<List<LocalRow>>(
+      future: published,
+      builder: (context, state) {
+        if (state.hasError) return const Center(child: Text('无法读取知识图谱数据。'));
+        if (!state.hasData) {
+          return const Center(child: CupertinoActivityIndicator());
+        }
+        final experts = state.requireData;
+        final available = {
+          for (final e in experts)
+            if (readKnowledge(e).isNotEmpty) e['creator_id'] ?? e['id']
+        };
+        final missing = creators.where((c) => !available.contains(c['id'])).toList();
+        final processing = missing.where(_syncActive).toList();
+        Future<void> inspect(LocalRow creator) async {
+          if (!_syncActive(creator)) {
+            _openCreatorWorks(creator);
+            return;
+          }
+          try {
+            final id = creator['id'] as String;
+            final works = await _worksFor(store, id);
+            final jobs = await _readCreatorRailJobs(store, id);
+            if (mounted) {
+              await _showLibrarySync(this.context,
+                  _SyncSheet(this, creator, works, store, effectiveDistillModel, jobs));
+            }
+          } catch (_) {
+            if (mounted) _showNotice('无法打开同步进度，请到博主作品页查看。');
+          }
+        }
+        Future<void> listMissing() async {
+          final selected = await showRoundtableDialog<LocalRow>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('尚未加入图谱的博主'),
+              content: SizedBox(width: 380, child: SingleChildScrollView(child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final c in missing)
+                    ListTile(
+                      leading: roundtableCreatorAvatar(c, 32),
+                      title: Text('${c['name']}'),
+                      subtitle: Text(_syncActive(c) ? '处理中 · 查看同步进度' : '暂无可用方法 · 查看作品'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(ctx, c),
+                    ),
+                ]))),
+              actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭'))],
             ),
           );
+          if (mounted && selected != null) await inspect(selected);
         }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final (index, kind) in CreatorAssetKind.values.indexed) ...[
-              if (index > 0) const SizedBox(height: 14),
-              buildCard(kind),
-            ],
-          ],
-        );
-      }),
-    ]);
-  }
+        final availability = [
+          '${available.length} 位可用',
+          if (processing.isNotEmpty) '${processing.length} 位处理中',
+          if (missing.length > processing.length) '${missing.length - processing.length} 位暂无方法',
+        ].join(' · ');
+        final prerequisite = available.isEmpty
+            ? creators.isEmpty
+                ? '添加博主并完成蒸馏后可生成'
+                : processing.isNotEmpty ? '知识正在整理，完成后可生成' : '暂无可用方法，请先完成蒸馏'
+            : selectedModel == null ? '生成前需启用可用模型' : null;
+        final action = available.isNotEmpty ? '去配置模型' : creators.isEmpty
+            ? '添加博主' : processing.isNotEmpty ? '查看同步进度' : '查看作品';
+        void resolve() {
+          if (available.isNotEmpty) {
+            _openDistillSettings();
+          } else if (creators.isEmpty) {
+            _addCreator(store, effectiveDistillModel);
+          } else if (missing.length == 1) {
+            inspect(missing.single);
+          } else {
+            listMissing();
+          }
+        }
+        void openWork(String id, Map<String, dynamic> evidence) {
+          _showArchivedWork(store, evidence, creatorId: id);
+        }
 
-  Future<void> _showAssetList(CreatorAssetKind kind, List<LocalRow> rows) =>
-      showRoundtableDialog<void>(
-        context: context,
-        builder: (context) {
-          return UiContentDialog(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    UiSheetHeader(
-                        showCloseTooltip: false,
-                        title: '${kind.label}资产',
-                        onClose: () => Navigator.of(context).pop()),
-                    const Divider(height: 20),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: RoundtablePalette.soft,
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: RoundtablePalette.softLine),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                        child: Text(
-                          '${rows.length} 项${kind.label}',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: RoundtablePalette.selectedInk,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Flexible(
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: rows.length,
-                        separatorBuilder: (_, __) => const Divider(
-                            height: 1, color: RoundtablePalette.line),
-                        itemBuilder: (_, index) => _assetRow(rows[index], kind),
-                      ),
-                    ),
-                    const Divider(height: 16),
+        return KnowledgeSpace(
+          personal: scopedCreator != null,
+          key: ValueKey('graph-${scopedId ?? 'all'}'),
+          onTopicChanged: () => setState(() => _revision++),
+          availability: missing.isEmpty || scopedCreator != null ? null :
+              TextButton(
+                onPressed: listMissing,
+                style: _analysisLink,
+                child: Text('$availability ›', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+          experts: experts,
+          onOpenWork: openWork,
+          onNetwork: () => showRoundtableDialog<void>(
+              context: context,
+              builder: (ctx) => Dialog(
+                  insetPadding: const EdgeInsets.all(24),
+                  child: Column(children: [
                     Align(
                         alignment: Alignment.centerRight,
-                        child: TextButton(
-                            style: roundtableTextControlStyle,
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('完成'))),
-                  ]),
-            ),
-          );
-        },
-      );
-
-  Widget _assetRow(LocalRow row, CreatorAssetKind kind) {
-    final type = kind.extension.toUpperCase();
-    final created = row['created'] as int? ?? 0;
-    final date = DateTime.fromMillisecondsSinceEpoch(created);
-    final actionStyle = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(Size.square(30)),
-      fixedSize: const WidgetStatePropertyAll(Size.square(30)),
-      padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.standard,
-      foregroundColor: WidgetStateProperty.resolveWith((states) =>
-          states.contains(WidgetState.hovered)
-              ? RoundtablePalette.accent
-              : RoundtablePalette.secondary),
-      backgroundColor: WidgetStateProperty.resolveWith((states) =>
-          states.contains(WidgetState.hovered)
-              ? RoundtablePalette.soft
-              : Colors.transparent),
-      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-      shape: WidgetStatePropertyAll(
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${row['title']}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: RoundtablePalette.ink,
-                    height: 1.35,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  created > 0 ? '$type · ${date.month} 月 ${date.day} 日' : type,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: RoundtablePalette.muted,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    height: 1.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            style: actionStyle,
-            tooltip: '打开',
-            icon: const Icon(CupertinoIcons.eye, size: 15),
-            onPressed: () => _openAsset(row, kind, export: false),
-          ),
-          const SizedBox(width: 2),
-          IconButton(
-            style: actionStyle,
-            tooltip: '下载',
-            icon: const Icon(CupertinoIcons.arrow_down_to_line, size: 15),
-            onPressed: () => _openAsset(row, kind, export: true),
-          ),
-        ],
-      ),
+                        child: IconButton(
+                            tooltip: '返回星图',
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.pop(ctx))),
+                    Expanded(
+                        child: CreatorRoundtableGraph(
+                            title: '知识图谱',
+                            experts: experts,
+                            onOpenWork: openWork))
+                  ]))),
+          empty: Center(
+              child: SingleChildScrollView(
+                  child: Column(children: [
+            const Text('知识图谱',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            SizedBox(
+                height: 210,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('暂无知识图谱',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    Text(processing.isNotEmpty
+                        ? availability
+                        : scopedCreator != null
+                        ? '当前博主的作品完成蒸馏后，这里会展示主题和关联作品。'
+                        : '蒸馏博主后，这里会展示提炼出的主题和关联作品。'),
+                    const SizedBox(height: 10),
+                    if (processing.isNotEmpty)
+                      OutlinedButton(onPressed: resolve, child: const Text('查看同步进度'))
+                    else if (scopedCreator != null)
+                      OutlinedButton(
+                        style: roundtableSecondaryButtonStyle(),
+                        onPressed: () => setState(() => _creatorDetailTab = 0),
+                        child: const Text('查看作品'),
+                      )
+                    else
+                      FilledButton(
+                        style: roundtablePrimaryButtonStyle(),
+                        onPressed: resolve,
+                        child: Text(creators.isEmpty ? '前往添加博主' : action),
+                      ),
+                  ],
+                )),
+          ]))),
+          workbench: (sources, range, limited) => _KnowledgeBench(
+              prerequisite: prerequisite,
+              action: action,
+              resolve: resolve,
+              experts: experts,
+              records: cards,
+              range: range,
+              sources: sources,
+              running: scopedId == null ||
+                      (_generating?.data['authors'] as List?)
+                              ?.contains(scopedId) ==
+                          true
+                  ? _generating
+                  : null,
+              onCreate: generate,
+              onOpen: (entry, download) {
+                if (entry.running) {
+                  setState(() => _minimized = false);
+                  return;
+                }
+                _openAsset(entry.data, entry.kind, export: download);
+              }),
+        );
+      },
     );
   }
 
@@ -7818,6 +7988,7 @@ class _CreatorInlineMedia extends StatefulWidget {
     required this.onClose,
     this.showHeader = true,
     this.showFooterActions = false,
+    this.startMs,
     this.footerLeading,
   });
 
@@ -7828,6 +7999,7 @@ class _CreatorInlineMedia extends StatefulWidget {
   final VoidCallback onClose;
   final bool showHeader;
   final bool showFooterActions;
+  final int? startMs;
   final Widget? footerLeading;
 
   @override
@@ -7836,6 +8008,21 @@ class _CreatorInlineMedia extends StatefulWidget {
 
 class _CreatorInlineMediaState extends State<_CreatorInlineMedia> {
   late final _target = _load();
+  NativePlaybackController? _playback;
+
+  @override
+  void initState(){
+    super.initState();
+    if(widget.startMs case final int start when start>=0){
+      _playback=NativePlaybackController()..seekAndPlay(Duration(milliseconds:start));
+    }
+  }
+
+  @override
+  void dispose(){
+    _playback?.dispose();
+    super.dispose();
+  }
 
   Future<AttachmentPreviewTarget> _load() async {
     final file = await widget.read(widget.name);
@@ -7895,6 +8082,7 @@ class _CreatorInlineMediaState extends State<_CreatorInlineMedia> {
                   target: target,
                   audio: widget.audio,
                   showHeader: widget.showHeader,
+                  playback: _playback,
                   showIdentity: false,
                   useStandardCloseButton: true,
                   onClose: widget.onClose,
@@ -7923,6 +8111,8 @@ String _clockNow() {
   return '${two(now.hour)}:${two(now.minute)}:${two(now.second)}';
 }
 
+
+
 typedef _CreatorRailJobs = ({
   LocalRow? expert,
   LocalRow? task,
@@ -7948,7 +8138,10 @@ CreatorImportStage _importStage(Object? stage) => switch (stage) {
       _ => CreatorImportStage.saving,
     };
 
+typedef _SyncCount = ({CreatorImportStage stage, int done, int total});
+
 class _CreatorImportRun {
+  final progress = ValueNotifier<_SyncCount?>(null);
   final status = ValueNotifier<CreatorImportStatus>((
     stage: CreatorImportStage.saving,
     activeStage: CreatorImportStage.saving,
@@ -7969,6 +8162,7 @@ class _CreatorImportRun {
   void reset(CreatorImportStage stage, String? id, bool resume) {
     cancel = CancelToken();
     pauseRequested = false;
+    if (!resume) progress.value = null;
     status.value = (
       stage: stage,
       activeStage: stage,
@@ -8565,10 +8759,17 @@ class _SyncCreatorDialogState extends ConsumerState<_SyncCreatorDialog> {
 
 class _AddDouyinCreatorDialog extends ConsumerStatefulWidget {
   const _AddDouyinCreatorDialog(
-      {this.channelOnly = false,
+      {this.studio = false,
+      this.initial = '',
+      this.modelReady = true,
+      this.onDraft,
+      this.channelOnly = false,
       this.resumeSync = false,
       this.distill = false,
       this.store});
+  final bool studio, modelReady;
+  final String initial;
+  final ValueChanged<String>? onDraft;
   final bool channelOnly;
   final bool resumeSync;
   final bool distill;
@@ -8917,7 +9118,8 @@ class _DouyinAuthorizationDialogState
 
 class _AddDouyinCreatorDialogState
     extends ConsumerState<_AddDouyinCreatorDialog> {
-  final _link = TextEditingController();
+  late final _link = TextEditingController(text: widget.initial);
+  bool _limited = true;
   late final DouyinCreatorService _service;
   final _home = WebUri('https://www.douyin.com/');
   bool _busy = false;
@@ -9012,7 +9214,9 @@ class _AddDouyinCreatorDialogState
       if (!mounted) return;
       if (_cookie.isEmpty) {
         await _authorizeForRead(renew: false);
-        return;
+        if (!mounted || !widget.studio || _cookie.isEmpty || _error != null) {
+          return;
+        }
       }
       final result = await _service.read(
         cookie: _cookie,
@@ -9096,7 +9300,7 @@ class _AddDouyinCreatorDialogState
     setState(() {
       if (authorized) {
         _error = null;
-        _readMessage = '已授权，点击「读取作品」继续。';
+        _readMessage = widget.studio ? '已授权，点击「识别博主」继续。' : '已授权，点击「读取作品」继续。';
       } else {
         _error = '请在应用窗口中登录抖音后再读取。';
       }
@@ -9181,6 +9385,7 @@ class _AddDouyinCreatorDialogState
   @override
   Widget build(BuildContext context) {
     if (widget.channelOnly) return _channels();
+    if (widget.studio) return _studioAdd();
     final result = _result;
     if (result == null) {
       return AlertDialog(
@@ -9377,6 +9582,174 @@ class _AddDouyinCreatorDialogState
     );
   }
 
+  Widget _studioAdd() {
+    final result = _result;
+    final reading = result == null;
+    final posts = (result?['posts'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .toList() ??
+        [];
+    final choose = !reading &&
+        result['work'] == null &&
+        _existingCreator == null &&
+        (posts.length > 10 || result['next_cursor'] != null);
+    final latest = [...posts]..sort((a, b) => ((b['published_at'] as num?) ?? 0)
+        .compareTo((a['published_at'] as num?) ?? 0));
+    final preview = choose && _limited
+        ? <String, dynamic>{
+            ...result,
+            'posts': latest.take(10).toList(),
+            'next_cursor': null,
+            'limited': true
+          }
+        : result;
+    return AlertDialog(
+        key: ValueKey(
+            reading ? 'studio-add' : 'roundtable-import-preview-dialog'),
+        scrollable: true,
+        title: Row(children: [
+          if (!reading)
+            IconButton(
+                onPressed: () => setState(() {
+                      _result = null;
+                      _readStep = null;
+                    }),
+                icon: const Icon(Icons.arrow_back)),
+          Expanded(child: Text(reading ? '添加博主' : '确认添加', style: _headline)),
+          IconButton(
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close, size: 19))
+        ]),
+        content: SizedBox(
+            width: 482,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                      reading
+                          ? '选好作品后，系统会提炼其中的观点，供你在圆桌上提问。'
+                          : '确认博主和作品范围后，才会开始下载和蒸馏。',
+                      style: _caption),
+                  const Divider(height: 32),
+                  Row(children: [
+                    Text('1　粘贴链接',
+                        style:
+                            _caption.copyWith(color: reading ? _mint : null)),
+                    const Icon(Icons.chevron_right, size: 18),
+                    Text('2　确认博主和作品',
+                        style: _caption.copyWith(color: reading ? null : _mint))
+                  ]),
+                  const Divider(height: 32),
+                  if (reading) ...[
+                    const Text('博主主页或作品链接',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 10),
+                    TextField(
+                        key: const ValueKey('roundtable-add-link'),
+                        controller: _link,
+                        enabled: !_busy,
+                        onChanged: widget.onDraft,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                            hintText: '粘贴抖音链接，或直接粘贴整段分享文案')),
+                    const SizedBox(height: 7),
+                    Row(children: [
+                      Image.asset(
+                          ClientAssets.path(
+                              'assets/images/creator_roundtable_douyin.png'),
+                          width: 22),
+                      const SizedBox(width: 8),
+                      const Text('抖音'),
+                      const SizedBox(width: 9),
+                      Expanded(
+                          child: Text(
+                              _checkingCookie
+                                  ? '检查中…'
+                                  : _cookie.isNotEmpty
+                                      ? '已授权'
+                                      : '首次使用需要登录，链接会保留',
+                              style: _caption.copyWith(
+                                  color: _cookie.isNotEmpty
+                                      ? _mint
+                                      : RoundtablePalette.warningInk))),
+                      if (_cookie.isNotEmpty)
+                        TextButton(
+                            onPressed: _busy
+                                ? null
+                                : () async {
+                                    await showRoundtableDialog<void>(
+                                        context: context,
+                                        builder: (_) =>
+                                            const _AddDouyinCreatorDialog(
+                                                channelOnly: true,
+                                                studio: true));
+                                    if (mounted) await _readCookies();
+                                  },
+                            child: const Text('管理授权  ›'))
+                    ]),
+                    if (_readStep != null) _readTimeline(),
+                  ] else ...[
+                    if (choose) ...[
+                      SegmentedButton<bool>(
+                          segments: [
+                            ButtonSegment(
+                                value: true,
+                                label: Text(
+                                    '最近 ${math.min(10, posts.length)} 个作品')),
+                            const ButtonSegment(
+                                value: false, label: Text('全部公开作品'))
+                          ],
+                          selected: {
+                            _limited
+                          },
+                          onSelectionChanged: (v) => setState(() {
+                                _limited = v.first;
+                                _showAllPreviewWorks = false;
+                              })),
+                      _gap
+                    ],
+                    _preview(preview!),
+                    _gap,
+                    const Text(
+                        '所选模型会收到作品内容和图谱规则摘要。启用图片模型后，将用公开头像生成形象并尝试自动入席。新作品会先提醒你。',
+                        style: _caption),
+                    if (!widget.modelReady)
+                      const Text('开始蒸馏前，请先配置文本模型。已保留链接。',
+                          style:
+                              TextStyle(color: RoundtablePalette.warningDot)),
+                  ],
+                  const Divider(height: 26),
+                  Row(children: [
+                    TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.pop(
+                                context, <String, dynamic>{'video': true}),
+                        style: TextButton.styleFrom(
+                            side: BorderSide.none, foregroundColor: _mint),
+                        child: const Text('只想获取视频？去视频解析  ›')),
+                    const Spacer(),
+                    if (reading)
+                      FilledButton(
+                          onPressed: _busy || _checkingCookie ? null : _read,
+                          child: Text(_busy
+                              ? '正在识别…'
+                              : _cookie.isEmpty
+                                  ? '登录抖音并继续'
+                                  : '识别博主  →'))
+                    else
+                      FilledButton(
+                          onPressed: () => Navigator.pop(
+                              context,
+                              widget.modelReady
+                                  ? preview
+                                  : <String, dynamic>{'setup': true}),
+                          child: Text(widget.modelReady ? '添加并开始蒸馏' : '去配置模型'))
+                  ])
+                ])));
+  }
+
   Widget _channels() {
     final theme = Theme.of(context);
     final connected = _cookie.isNotEmpty;
@@ -9398,7 +9771,7 @@ class _AddDouyinCreatorDialogState
           children: [
             UiSheetHeader(
                 showCloseTooltip: false,
-                title: '配置渠道',
+                title: widget.studio ? '平台授权' : '配置渠道',
                 onClose: () => Navigator.pop(context)),
             const Divider(height: 16),
             Flexible(
@@ -9412,9 +9785,7 @@ class _AddDouyinCreatorDialogState
                       'assets/images/creator_roundtable_$file');
                   final available = index == 0;
                   final badge = available
-                      ? (_checkingCookie
-                          ? '检查中…'
-                          : (connected ? '已授权' : '未授权'))
+                      ? (_checkingCookie ? '检查中…' : (connected ? '已授权' : '未授权'))
                       : '暂未开放';
                   const iconSize = 29.0;
                   final fallback = SizedBox.square(

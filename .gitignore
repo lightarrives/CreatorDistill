@@ -20,3 +20,20 @@ macos/Runner.xcodeproj/xcuserdata/
 
 # Windows
 windows/flutter/ephemeral/
+
+# Local Flutter and platform metadata
+.flutter-plugins
+.flutter-plugins-dependencies
+._*
+
+# Python adapter bytecode and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local visual drafts, captures and generated test output
+/.playwright-cli/
+/output/
+/test-results/
+/artifacts/
+/test/**/failures/

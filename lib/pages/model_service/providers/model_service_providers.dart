@@ -13,6 +13,7 @@ import '../services/model_catalog_loader.dart';
 import '../services/model_modality_classifier.dart';
 import '../services/provider_model_fetcher.dart';
 import '../services/model_service_store.dart';
+import '../services/bee_bridge.dart';
 
 const _uuid = Uuid();
 
@@ -304,8 +305,79 @@ class ModelProvidersNotifier extends AsyncNotifier<List<AiProviderConfig>> {
     }
   }
 
+  Future<String> applyBeeAccount(BeeConnection? connection) async {
+    final catalog = await ref.read(modelCatalogProvider.future);
+    final current = state.requireValue;
+    final previous = current.where((p) => p.catalogId == 'beebridge').firstOrNull;
+    if (connection == null && (previous == null || previous.beeAccount.isEmpty)) {
+      throw const BeeError('未连接蜂桥账号');
+    }
+    final source = previous ?? AiProviderConfig(
+        id: _uuid.v4(), name: 'BeeBridge', catalogId: 'beebridge');
+    final existing = {for (final m in source.models) m.modelId: m};
+    final next = connection == null
+        ? source.copyWith(beeAccount: '', enabled: false)
+        : source.copyWith(
+            beeAccount: connection.name,
+            baseUrl: beeApi,
+            enabled: true,
+            customHeaders: const {},
+            imageGenerationBaseUrl: '',
+            imageEditBaseUrl: '',
+            models: [
+              for (final model in connection.models)
+                existing[model.modelId] ?? AiModelConfig(
+                  id: _uuid.v4(),
+                  modelId: model.modelId,
+                  displayName: model.displayName,
+                  groupName: guessVendorGroup(model.modelId) ?? '',
+                  capabilities: guessModelCapabilities(model.modelId),
+                ),
+            ],
+          );
+    final providers = [
+      for (final p in current) p.id == next.id ? next : p,
+      if (previous == null) next,
+    ];
+    final storage = _store;
+    final oldKey = await storage.getApiKey(source.id);
+    if (!ref.mounted || !identical(state.value, current)) {
+      throw const BeeError('配置已变化，请重新连接。');
+    }
+    try {
+      if (connection == null) {
+        await storage.deleteApiKey(source.id);
+      } else {
+        await storage.setApiKey(source.id, connection.key);
+      }
+      await storage.saveProviders(providers);
+    } catch (_) {
+      if (oldKey == null) {
+        await storage.deleteApiKey(source.id);
+      } else {
+        await storage.setApiKey(source.id, oldKey);
+      }
+      throw const BeeError('无法保存蜂桥配置，请检查本地存储权限。');
+    }
+    if (ref.mounted) {
+      state = AsyncData(providers);
+      if (connection != null) {
+        try {
+          await _ensureRoundtableDefaults(catalog);
+        } catch (_) {
+          BotToast.showText(text: '模型已同步，请在默认模型中检查选择。');
+        }
+      }
+    }
+    return source.id;
+  }
+
   Future<void> setApiKey(String providerId, String apiKey) async {
     await _store.setApiKey(providerId, apiKey);
+    final saved = state.value?.where((p) => p.id == providerId).firstOrNull;
+    if (saved?.catalogId == 'beebridge') {
+      await updateProvider(saved!.copyWith(beeAccount: ''));
+    }
     if (apiKey.trim().isNotEmpty) {
       final providers = state.value ?? const <AiProviderConfig>[];
       final catalog = await ref.read(modelCatalogProvider.future);
@@ -334,7 +406,10 @@ class ModelProvidersNotifier extends AsyncNotifier<List<AiProviderConfig>> {
         final current = (state.value ?? const <AiProviderConfig>[])
             .where((p) => p.id == providerId)
             .firstOrNull;
-        if (current == null || current.baseUrl != provider.baseUrl) return;
+        if (current == null || current.baseUrl != provider.baseUrl ||
+            current.beeAccount.isNotEmpty) {
+          return;
+        }
 
         final merged = <AiModelConfig>[
           for (final m in current.models)

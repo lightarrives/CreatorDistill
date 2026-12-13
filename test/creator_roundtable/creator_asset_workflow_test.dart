@@ -193,7 +193,8 @@ void main() {
               'references/cases.md',
               'templates/output.md',
             ]));
-        final skillFile = expanded.files.firstWhere((f) => f.name == 'SKILL.md');
+        final skillFile =
+            expanded.files.firstWhere((f) => f.name == 'SKILL.md');
         expect(utf8.decode(skillFile.content), contains('## 停止条件'));
       }
       final path = Platform.environment['ROUNDTABLE_TEST_ARTIFACTS'];
@@ -284,6 +285,53 @@ void main() {
       expect(() => verifyRenderedCreatorAsset(kind, malformed),
           throwsA(isA<CreatorWorkflowException>()));
     }
+  });
+
+  test('多选主题超出模型输入上限时，优先覆盖不同主题', () async {
+    final scoped = {
+      ...expert,
+      'asset_topics': ['商业经营', '商业经营', '个人成长'],
+      'evidence': jsonEncode([
+        for (var i = 0; i < 3; i++)
+          {...source, 'id': 'ref$i', 'text': '文' * 24000}
+      ]),
+      'content': jsonEncode({
+        'methods': [
+          for (var i = 0; i < 3; i++)
+            {
+              'id': 'm$i',
+              'problem': i == 2 ? '学习' : '经营',
+              'steps': [
+                {
+                  'action': '行动',
+                  'evidence_ids': ['ref$i']
+                }
+              ]
+            }
+        ]
+      })
+    };
+    await generateCreatorAssetDraft(
+        kind: CreatorAssetKind.web,
+        title: '经营指南',
+        experts: [scoped],
+        complete: (_, input) async {
+          final data = input as Map;
+          if (!data.containsKey('required')) return '{"approved":true}';
+          expect((data['methods'] as List).map((m) => m['selected_topic']),
+              ['商业经营', '个人成长']);
+          expect((data['evidence'] as Map).keys, ['ref0', 'ref2']);
+          return jsonEncode({
+            'sections': [
+              for (final heading in CreatorAssetKind.web.sections)
+                {
+                  'heading': heading,
+                  'text': '内容',
+                  'evidence_ids': ['ref0', 'ref2']
+                }
+            ]
+          });
+        });
   });
 
   test('按中文资产名称召回后面的相关专家，优先占用上下文额度', () async {
@@ -467,10 +515,11 @@ void main() {
         },
       ),
       throwsA(isA<CreatorAssetReviewRejected>()
-          .having((error) => error.message, 'message',
-              contains('「实操清单」缺少原文步骤依据'))
-          .having((error) => error.failedSections, 'failedSections', ['实操清单'])
-          .having((error) => error.suggestion, 'suggestion',
+          .having(
+              (error) => error.message, 'message', contains('「实操清单」缺少原文步骤依据'))
+          .having((error) => error.failedSections, 'failedSections', [
+        '实操清单'
+      ]).having((error) => error.suggestion, 'suggestion',
               '建议先同步更多包含具体操作步骤的作品后重试')),
     );
     expect(calls, 4);
@@ -837,7 +886,8 @@ void main() {
 
     expect(byName['SKILL.md'], contains('name: ai-validate-workflow'));
     expect(byName['SKILL.md'], contains('## 参考文件'));
-    expect(byName['references/knowledge.md'], contains(source['text'] as String));
+    expect(
+        byName['references/knowledge.md'], contains(source['text'] as String));
     expect(byName['references/cases.md'], contains('先找 3 位播客主实测'));
     expect(byName['templates/output.md'], contains('## 验证报告'));
 

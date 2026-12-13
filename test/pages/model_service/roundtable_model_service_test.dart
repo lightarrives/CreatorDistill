@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:creator_roundtable/config/client_assets.dart';
+import 'package:creator_roundtable/pages/creator_roundtable/creator_roundtable_style.dart';
 import 'package:creator_roundtable/pages/model_service/model_service_page.dart';
 import 'package:creator_roundtable/pages/model_service/models/ai_endpoint_type.dart';
 import 'package:creator_roundtable/pages/model_service/models/ai_model_capability.dart';
@@ -14,6 +15,8 @@ import 'package:creator_roundtable/pages/model_service/models/ai_provider_config
 import 'package:creator_roundtable/pages/model_service/models/catalog_entry.dart';
 import 'package:creator_roundtable/pages/model_service/models/roundtable_default_models.dart';
 import 'package:creator_roundtable/pages/model_service/providers/model_service_providers.dart';
+import 'package:creator_roundtable/pages/model_service/services/bee_bridge.dart';
+import 'package:creator_roundtable/pages/model_service/widgets/bee_account.dart';
 import 'package:creator_roundtable/pages/model_service/services/model_catalog_loader.dart';
 import 'package:creator_roundtable/pages/model_service/services/model_service_store.dart';
 import 'package:creator_roundtable/pages/model_service/services/provider_model_fetcher.dart';
@@ -47,16 +50,39 @@ class _MemoryModelServiceStore extends ModelServiceStore {
 
   @override
   Future<void> saveProviders(List<AiProviderConfig> providers) async {
+    if (failSave) throw StateError('write failed');
     _providers = providers;
   }
 
   @override
   Future<String?> getApiKey(String providerId) async => _keys[providerId];
 
+  bool failSave = false;
+
+  @override
+  Future<void> deleteApiKey(String providerId) async {
+    _keys.remove(providerId);
+  }
+
   @override
   Future<void> setApiKey(String providerId, String apiKey) async {
     _keys[providerId] = apiKey;
   }
+}
+
+class _Login extends BeeLogin {
+  @override
+  String get name => '示例账号';
+
+  @override
+  Future<List<BeeKey>> login() async => [(id: 3, name: '工作', group: '')];
+
+  @override
+  Future<BeeConnection> synchronize(int id) async => (
+    name: name,
+    key: 'sk-fixture-$id',
+    models: [const AiModelConfig(id: 'a', modelId: 'gpt-4o', displayName: 'GPT-4o')],
+  );
 }
 
 class _TestProvidersNotifier extends ModelProvidersNotifier {
@@ -122,8 +148,93 @@ void main() {
     addTearDown(() => ClientAssets.packageName = previous);
   });
 
-  testWidgets('博主圆桌模型服务仅显示蜂桥和深度求索，不显示其他厂商和添加服务商按钮',
-      (tester) async {
+  testWidgets('未配置服务商时可直接从蜂桥登录并同步', (tester) async {
+    final store = _MemoryModelServiceStore();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        modelCatalogProvider.overrideWith((_) async => _testCatalog),
+        modelServiceStoreProvider.overrideWithValue(store),
+        beeLoginFactory.overrideWithValue(() => _Login()),
+        beeBalanceProvider.overrideWith((_) async => r'$0.00'),
+      ],
+      child: MaterialApp(
+        builder: BotToastInit(),
+        home: const ModelServicePage(roundtableOnly: true),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    for (final label in ['使用蜂桥账号登录', '前往蜂桥登录', '授权并同步']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    expect(store._providers.single.enabled, isTrue);
+    expect(find.text('蜂桥账号 · 示例账号'), findsOneWidget);
+    expect(find.text(r'蜂桥余额 $0.00'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('蜂桥取消、保存失败保留配置，确认后同步模型并支持断开', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(990, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _MemoryModelServiceStore();
+    await store.saveProviders([const AiProviderConfig(
+      id: 'bb', catalogId: 'beebridge', name: 'BeeBridge',
+      baseUrl: 'https://api.airick.cn/v1', enabled: true,
+    )]);
+    await store.setApiKey('bb', 'original');
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        modelCatalogProvider.overrideWith((_) async => _testCatalog),
+        modelServiceStoreProvider.overrideWithValue(store),
+        beeLoginFactory.overrideWithValue(() => _Login()),
+        beeBalanceProvider.overrideWith((_) async => r'$12.34'),
+      ],
+      child: MaterialApp(
+        builder: BotToastInit(),
+        home: const ModelServicePage(roundtableOnly: true),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    await tap(r'蜂桥余额 $12.34');
+    expect(find.text('前往蜂桥充值 ↗'), findsOneWidget);
+    await tap('刷新余额');
+    await tap('使用蜂桥账号登录');
+    await tap('前往蜂桥登录');
+    await tap('取消');
+    expect(await store.getApiKey('bb'), 'original');
+    store.failSave = true;
+    await tap('使用蜂桥账号登录');
+    await tap('前往蜂桥登录');
+    await tap('授权并同步');
+    expect(find.textContaining('无法保存蜂桥配置'), findsOneWidget);
+    expect(await store.getApiKey('bb'), 'original');
+    expect(store._providers.single.baseUrl, 'https://api.airick.cn/v1');
+    store.failSave = false;
+    await tap('重新登录');
+    await tap('授权并同步');
+    expect(find.text('蜂桥账号 · 示例账号'), findsOneWidget);
+    expect(find.text('API 密钥'), findsNothing);
+    final p = store._providers.single;
+    expect(AiProviderConfig.fromJson(p.toJson()).beeAccount, '示例账号');
+    expect(p.toJson().toString(), isNot(contains('sk-fixture')));
+    expect(p.baseUrl, beeApi);
+    expect(p.models.single.modelId, 'gpt-4o');
+    expect(await store.getApiKey('bb'), 'sk-fixture-3');
+    await tap('断开');
+    await tap('确认断开');
+    expect(await store.getApiKey('bb'), isNull);
+    expect(store._providers.single.enabled, isFalse);
+    expect(find.text('API 密钥'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('圆桌配置使用深色主题，仅显示允许的四家服务商', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -201,18 +312,37 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('博主圆桌'), findsOneWidget);
-    expect(find.byKey(const ValueKey('roundtable-provider-tile-bb-1')),
-        findsOneWidget);
+    final theme = Theme.of(tester.element(find.text('API 密钥')));
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.backgroundColor, RoundtablePalette.canvas);
+    expect(theme.brightness, Brightness.dark);
+    expect(theme.primaryColor, RoundtablePalette.accent);
+    expect(theme.colorScheme.onSurface, RoundtablePalette.ink);
+    expect(find.text('ON'), findsNothing);
+    expect(find.text('OFF'), findsNothing);
+    expect(find.text('测试连接'), findsOneWidget);
+    final bridge = find.byKey(const ValueKey('roundtable-provider-tile-bb-1'));
+    final badge = find.text('高性价比');
+    expect(badge, findsOneWidget);
+    expect(find.descendant(of: bridge, matching: badge), findsOneWidget);
+    final name = find.descendant(of: bridge, matching: find.text('BeeBridge'));
+    final dot = find.descendant(of: bridge, matching: find.byIcon(Icons.circle));
+    expect(tester.getRect(name).right, lessThan(tester.getRect(badge).left));
+    expect(tester.getCenter(name).dy, closeTo(tester.getCenter(badge).dy, 1));
+    expect(tester.getRect(badge).right, lessThan(tester.getRect(dot).left));
     expect(find.byKey(const ValueKey('roundtable-provider-tile-ds-1')),
         findsOneWidget);
-    expect(find.byKey(const ValueKey('roundtable-provider-tile-catalog:doubao')),
+    expect(
+        find.byKey(const ValueKey('roundtable-provider-tile-catalog:doubao')),
         findsOneWidget);
     expect(
-        find.byKey(const ValueKey('roundtable-provider-tile-catalog:dashscope')),
+        find.byKey(
+            const ValueKey('roundtable-provider-tile-catalog:dashscope')),
         findsOneWidget);
     expect(find.byKey(const ValueKey('roundtable-provider-tile-oa-1')),
         findsNothing);
-    expect(find.byKey(const ValueKey('roundtable-provider-tile-catalog:openai')),
+    expect(
+        find.byKey(const ValueKey('roundtable-provider-tile-catalog:openai')),
         findsNothing);
     expect(find.text('GPT-4.1'), findsNothing);
     expect(find.text('添加服务商'), findsNothing);
@@ -225,10 +355,26 @@ void main() {
       find.textContaining('图片编辑：https://api.airick.cn/v1/images/edits'),
       findsOneWidget,
     );
+
+    await tester.binding.setSurfaceSize(const Size(900, 620));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester
+        .tap(find.byKey(const ValueKey('roundtable-provider-tile-ds-1')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('预览：https://api.deepseek.com/'), findsOneWidget);
+    expect(find.textContaining('图片编辑：'), findsNothing);
+    expect(find.descendant(of: bridge, matching: badge), findsOneWidget);
+    await tester.tap(badge);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('预览：https://api.airick.cn/'), findsOneWidget);
+    await tester.binding.setSurfaceSize(const Size(620, 700));
+    await tester.pumpAndSettle();
+    expect(badge, findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('默认模型面板可选择和清空博主蒸馏模型与生成圆桌形象模型，并持久化',
-      (tester) async {
+  testWidgets('默认模型面板可选择和清空博主蒸馏模型与生成圆桌形象模型，并持久化', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -292,7 +438,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // 切换到「默认模型」面板
-    await tester.tap(find.byKey(const ValueKey('roundtable-defaults-nav-tile')));
+    await tester
+        .tap(find.byKey(const ValueKey('roundtable-defaults-nav-tile')));
     await tester.pumpAndSettle();
 
     expect(find.text('博主蒸馏模型'), findsOneWidget);
@@ -331,7 +478,8 @@ void main() {
     );
 
     // 切回 BeeBridge 详情应展示「默认形象」徽标
-    await tester.tap(find.byKey(const ValueKey('roundtable-provider-tile-bb-1')));
+    await tester
+        .tap(find.byKey(const ValueKey('roundtable-provider-tile-bb-1')));
     await tester.pumpAndSettle();
     expect(find.text('默认形象'), findsOneWidget);
 
@@ -387,7 +535,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('roundtable-defaults-nav-tile')));
+    await tester
+        .tap(find.byKey(const ValueKey('roundtable-defaults-nav-tile')));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('暂无可用生图模型'), findsOneWidget);
@@ -399,8 +548,7 @@ void main() {
     expect(find.text('蜂桥 · 聚合网关'), findsOneWidget);
   });
 
-  testWidgets('博主圆桌配置支持查看默认媒体存储位置、修改自定义目录与恢复默认',
-      (tester) async {
+  testWidgets('博主圆桌配置支持查看默认媒体存储位置、修改自定义目录与恢复默认', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -430,6 +578,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('配置'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('roundtable-provider-tile-catalog:beebridge')),
+        matching: find.text('高性价比'),
+      ),
+      findsOneWidget,
+    );
     await tester
         .tap(find.byKey(const ValueKey('roundtable-media-storage-nav-tile')));
     await tester.pumpAndSettle();
@@ -471,8 +626,7 @@ void main() {
     );
   });
 
-  testWidgets('修改媒体存储位置时旧目录有数据会提示迁移，支持全部迁移与仅切换位置',
-      (tester) async {
+  testWidgets('修改媒体存储位置时旧目录有数据会提示迁移，支持全部迁移与仅切换位置', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -545,8 +699,8 @@ void main() {
     expect(unrelatedUserFile.existsSync(), isTrue);
     expect(File('$expectedCustomPath/media/demo.mp4').existsSync(), isTrue);
     expect(File('$expectedCustomPath/media/demo.mp4').lengthSync(), 4096);
-    expect(File('$expectedCustomPath/seat-portraits/p1.png').existsSync(),
-        isTrue);
+    expect(
+        File('$expectedCustomPath/seat-portraits/p1.png').existsSync(), isTrue);
 
     // Reset to default -> dialog appears again -> choose "仅切换位置".
     await tester
@@ -613,7 +767,8 @@ void main() {
       ['gpt-5.6-sol', 'gpt-image-1.5', 'gpt-image-2'],
     );
     expect(updated.models.every((m) => m.enabled), isTrue);
-    final defaults = await container.read(roundtableDefaultModelsProvider.future);
+    final defaults =
+        await container.read(roundtableDefaultModelsProvider.future);
     expect(
       defaults.distillModel,
       encodeRoundtableModelRef('bb-1', 'gpt-5.6-sol'),

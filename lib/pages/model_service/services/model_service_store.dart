@@ -69,7 +69,9 @@ class ModelServiceStore {
   Future<void> saveProviders(List<AiProviderConfig> providers) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = jsonEncode(providers.map((p) => p.toJson()).toList());
-    await prefs.setString('$_prefsKeyPrefix$_localScope', raw);
+    if (!await prefs.setString('$_prefsKeyPrefix$_localScope', raw)) {
+      throw StateError('无法保存模型服务商配置');
+    }
   }
 
   Future<List<String>> loadProviderOrder() async {

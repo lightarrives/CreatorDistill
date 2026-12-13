@@ -84,6 +84,10 @@ void main() {
     expect((paused['id'], paused['stage'], paused['status']),
         (jobId, 'transcribing', 'paused'));
     expect(jsonDecode(paused['result_payload'] as String), lastCheckpoint);
+    final history = (await store.creatorSyncHistory(creatorId)).single;
+    expect(history['work_total'],2);
+    expect(history['status'],'paused');
+    expect(await store.creatorSyncHistory('other'),isEmpty);
     expect(await store.creatorWorks(creatorId), hasLength(2));
     await store.resumeCreatorImport(jobId);
     await expectLater(store.resumeCreatorImport(jobId), throwsStateError);
@@ -516,6 +520,30 @@ void main() {
     expect(saved?['id'], job);
     expect(saved?['stage'], 'render');
     expect(saved?['source_snapshot'], pending['source_snapshot']);
+  });
+
+  test('同一类型可列出多个断点并按记录恢复，列表不读取正文', () async {
+    final store = await LocalWorkspaceStore.open(
+        factory: databaseFactoryFfi, path: inMemoryDatabasePath);
+    addTearDown(store.db.close);
+    final ids = <String>[];
+    for (final title in ['第一本', '第二本']) {
+      final id =
+          await store.beginCreatorAssetJob('ebook', title, const {}, const []);
+      ids.add(id);
+      await store.failCreatorJob(id, '网络中断');
+    }
+    final rows = await store.resumableAssetHeaders();
+    expect(rows.map((e) => e['id']), ids.reversed);
+    expect(rows.first.containsKey('result_payload'), isFalse);
+    expect(
+        (await store.lastResumableCreatorAssetJob('ebook',
+            id: ids.first))?['request_payload'],
+        contains('第一本'));
+    expect(
+        await store.lastResumableCreatorAssetJob('web', id: ids.first), isNull);
+    await store.resumeCreatorAssetJob(ids.first, 'ebook');
+    expect((await store.resumableAssetHeaders()).single['id'], ids.last);
   });
 
   test('资产复核完成后可重试渲染并且只发布一次', () async {

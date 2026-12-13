@@ -26,6 +26,7 @@ class CreatorComponentInstaller {
     List<String> fallbackUrls = const [],
     String? archiveEntry,
     bool windowsWhisperLibraries = false,
+    int maxBytes = 160 * 1024 * 1024,
   }) async {
     final support = _supportDirectory ?? await getApplicationSupportDirectory();
     final root = Directory('${support.path}/$_storagePath');
@@ -38,6 +39,7 @@ class CreatorComponentInstaller {
       return active;
     }
     final job = _install(
+      maxBytes: maxBytes,
       root: root,
       destination: destination,
       installed: installed,
@@ -62,6 +64,7 @@ class CreatorComponentInstaller {
   }
 
   Future<String> _install({
+    required int maxBytes,
     required Directory root,
     required Directory destination,
     required File installed,
@@ -81,7 +84,7 @@ class CreatorComponentInstaller {
       for (final (index, source) in sources.indexed) {
         if (index > 0) progress('正在切换$label下载源…');
         try {
-          await _download(source, download, label, progress);
+          await _download(source, download, label, progress, maxBytes);
           progress('正在校验$label…');
           if ((await sha256.bind(download.openRead()).first).toString() !=
               digest) {
@@ -123,8 +126,8 @@ class CreatorComponentInstaller {
   }
 
   Future<void> _download(
-      Uri uri, File file, String label, void Function(String) progress) async {
-    const maxBytes = 160 * 1024 * 1024;
+      Uri uri, File file, String label, void Function(String) progress,
+      int maxBytes) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     final timer = Stopwatch()..start();

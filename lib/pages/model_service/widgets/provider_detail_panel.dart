@@ -12,6 +12,7 @@ import 'package:zhiban_ui/widgets/ui_search_field.dart';
 import 'package:zhiban_ui/widgets/ui_segmented_tabs.dart';
 import 'package:zhiban_ui/widgets/ui_switch.dart';
 
+import '../../creator_roundtable/creator_roundtable_style.dart';
 import '../model_service_constants.dart';
 import '../models/ai_endpoint_type.dart';
 import '../models/ai_model_config.dart';
@@ -25,6 +26,7 @@ import '../services/provider_model_fetcher.dart';
 import '../services/vendor_group_display.dart';
 import 'add_model_dialog.dart';
 import 'add_provider_dialog.dart' show ProviderIcon;
+import 'bee_account.dart';
 import 'group_header.dart';
 import 'model_list_item.dart';
 import '../providers/managed_model_service_provider.dart';
@@ -213,6 +215,15 @@ class _ProviderDetailPanelState extends ConsumerState<ProviderDetailPanel> {
     } finally {
       if (mounted) setState(() => _testingKey = false);
     }
+  }
+
+  void _onBeeChanged(String id) {
+    if (!mounted) return;
+    _localId = id;
+    _obscureApiKey = true;
+    _baseUrlController.text = _findLocalProvider(id)?.baseUrl ?? '';
+    if (widget.providerId != id) widget.onMaterialized(id);
+    _loadKey();
   }
 
   Future<void> _loadKey() async {
@@ -621,8 +632,8 @@ class _ProviderDetailPanelState extends ConsumerState<ProviderDetailPanel> {
       tooltip: '搜索模型',
       enabled: hasModels,
       onTap: _openModelSearch,
-      size: 22,
-      iconSize: 13,
+      size: widget.roundtableMode ? 30 : 22,
+      iconSize: widget.roundtableMode ? 16 : 13,
     );
   }
 
@@ -638,8 +649,8 @@ class _ProviderDetailPanelState extends ConsumerState<ProviderDetailPanel> {
         tooltip: '筛选模型',
         enabled: hasModels,
         onTap: () => setState(() => _modelFilterOpen = !_modelFilterOpen),
-        size: 22,
-        iconSize: 13,
+        size: widget.roundtableMode ? 30 : 22,
+        iconSize: widget.roundtableMode ? 16 : 13,
         color: active ? scheme.primary : null,
       ),
     );
@@ -705,7 +716,9 @@ class _ProviderDetailPanelState extends ConsumerState<ProviderDetailPanel> {
     final clean = rawBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (clean.isEmpty) return '请先填写 API 地址';
     final hasVersion = RegExp(r'/v\d+$').hasMatch(clean);
-    return hasVersion ? '$clean/chat/completions' : '$clean/v1/chat/completions';
+    return hasVersion
+        ? '$clean/chat/completions'
+        : '$clean/v1/chat/completions';
   }
 
   String _imageEditEndpointPreview(
@@ -755,336 +768,368 @@ class _ProviderDetailPanelState extends ConsumerState<ProviderDetailPanel> {
         widget.roundtableMode ? _roundtableSubtitleFor(provider) : null;
     final isBeebridge =
         (provider.catalogId ?? widget.catalogEntry?.id) == 'beebridge';
-    // The page neutralizes colorScheme.primary; keep the brand accent for links.
     final linkColor = Theme.of(context).primaryColor;
     final scheme = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final studio = widget.roundtableMode;
+    final fieldLabel = TextStyle(
+        fontSize: studio ? 13 : 12,
+        color: studio ? scheme.onSurface : scheme.onSurfaceVariant,
+        fontWeight: studio ? FontWeight.w600 : null);
+    final connection =
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(
         children: [
-          Row(
-            children: [
-              ProviderIcon(
-                iconAssetPath: _catalogIconFor(provider),
-                name: provider.name,
-                size: 40,
+          Text(
+            'API 密钥',
+            style: fieldLabel,
+          ),
+          if (websiteUrl != null && websiteUrl.isNotEmpty) ...[
+            if (studio) const Spacer() else const SizedBox(width: 8),
+            TextButton(
+              onPressed: () => _openExternalUrl(websiteUrl),
+              style: TextButton.styleFrom(
+                foregroundColor: linkColor,
+                textStyle: studio ? null : const TextStyle(fontSize: 12),
+                backgroundColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                elevation: 0,
+                side: BorderSide.none,
+                padding: EdgeInsets.zero,
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ).copyWith(
+                overlayColor: WidgetStateProperty.resolveWith((states) =>
+                    states.contains(WidgetState.focused)
+                        ? linkColor.withValues(alpha: 0.12)
+                        : Colors.transparent),
               ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text('获取密钥', style: TextStyle(color: linkColor, fontSize: 12)),
+                if (studio) ...[
+                  const SizedBox(width: 4),
+                  Icon(CupertinoIcons.arrow_up_right,
+                      size: 12, color: linkColor),
+                ],
+              ]),
+            ),
+          ],
+        ],
+      ),
+      const SizedBox(height: 6),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: _ApiKeyField(
+              controller: _apiKeyController,
+              focusNode: _apiKeyFocusNode,
+              enabled: managed || !_loadingKey,
+              readOnly: managed,
+              hintText: managed
+                  ? (managedState?.isLoading == true ||
+                          managedKey?.isLoading == true
+                      ? '读取中…'
+                      : managedKey?.hasError == true
+                          ? '密钥读取失败，请点击检测'
+                          : '尚未读取到密钥，请点击检测')
+                  : (_loadingKey ? '读取中…' : '输入 API 密钥'),
+              obscure: _obscureApiKey,
+              onToggleObscure: () =>
+                  setState(() => _obscureApiKey = !_obscureApiKey),
+              onSubmitted: (_) => _saveApiKey(),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            height: kModelServiceFieldHeight,
+            child: OutlinedButton(
+              onPressed: _testingKey || managedState?.isLoading == true
+                  ? null
+                  : _testApiKey,
+              style: OutlinedButton.styleFrom(
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(
+                    UiFieldStyle.defaultBorderRadius,
+                  ),
+                ),
+              ),
+              child: _testingKey
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(studio ? '测试连接' : '检测'),
+            ),
+          ),
+        ],
+      ),
+      SizedBox(height: studio ? 10 : 14),
+      Row(
+        children: [
+          Text(
+            'API 地址',
+            style: fieldLabel,
+          ),
+          const Spacer(),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: studio
+                ? const BoxConstraints.tightFor(height: 28, width: 28)
+                : null,
+            padding: studio ? EdgeInsets.zero : null,
+            icon: const Icon(CupertinoIcons.gear_alt, size: 16),
+            tooltip: '请求配置',
+            onPressed: () => showRequestConfigDialog(
+              context,
+              provider: provider,
+              ensureLocalId: _ensureLocalId,
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 6),
+      UiInputField(
+        height: kModelServiceFieldHeight,
+        controller: _baseUrlController,
+        focusNode: _baseUrlFocusNode,
+        readOnly: managed,
+        hintText: 'https://api.example.com',
+        onSubmitted: (_) => _saveBaseUrl(),
+      ),
+      if (widget.roundtableMode) ...[
+        const SizedBox(height: 6),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _baseUrlController,
+          builder: (context, value, _) {
+            final chatPreview = _chatEndpointPreview(value.text);
+            final imagePreview = isBeebridge
+                ? _imageEditEndpointPreview(value.text, provider)
+                : '';
+            return Wrap(
+              spacing: 14,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '预览：$chatPreview',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                  ),
+                ),
+                if (imagePreview.isNotEmpty)
+                  Text(
+                    '图片编辑：$imagePreview',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    ]);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (!studio) ...[
+              ProviderIcon(
+                  iconAssetPath: _catalogIconFor(provider),
+                  name: provider.name,
+                  size: 40),
               const SizedBox(width: 12),
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+            ],
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      provider.name,
+                    Text(provider.name,
+                        style: TextStyle(
+                            fontSize: studio ? 22 : 18,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface)),
+                    if (roundtableSubtitle != null) ...[
+                      const SizedBox(height: 4),
+                      Text(roundtableSubtitle,
+                          style: const TextStyle(
+                              fontSize: 13, color: RoundtablePalette.muted)),
+                    ],
+                  ]),
+            ),
+            if (studio && isBeebridge && provider.enabled)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: BeeWallet(compact: MediaQuery.sizeOf(context).width < 780),
+              ),
+            if (widget.roundtableMode) ...[
+              Text(
+                provider.enabled ? '已启用' : '未启用',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: provider.enabled ? linkColor : scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            UiSwitch(
+              value: provider.enabled,
+              onChanged: _onEnabledChanged,
+              width: 44,
+              height: 26,
+              toggleSize: 20,
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        if (studio && isBeebridge) ...[
+          BeeAccountCard(
+            provider: provider,
+            loading: _loadingKey || _testingKey,
+            onChanged: _onBeeChanged,
+          ),
+          if (provider.beeAccount.isEmpty) const SizedBox(height: 12),
+        ],
+        if (!studio)
+          connection
+        else if (!isBeebridge || provider.beeAccount.isEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+            decoration: roundtableCardDecoration(elevated: false),
+            child: connection,
+          ),
+        if (studio) const SizedBox(height: 10),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      studio
+                          ? '已配置模型  ${provider.models.length}'
+                          : '已配置模型（${provider.models.length}）',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
+                        fontSize: studio ? 16 : 13,
+                        fontWeight: FontWeight.w700,
                         color: scheme.onSurface,
                       ),
                     ),
-                    if (roundtableSubtitle != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest
-                              .withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: scheme.outlineVariant.withValues(alpha: 0.5),
-                          ),
-                        ),
+                  ),
+                  if (studio) const SizedBox(width: 10),
+                  if (docsUrl != null)
+                    UiIconButton(
+                      icon: CupertinoIcons.doc_text,
+                      tooltip: '查看官方文档',
+                      onTap: () => _openExternalUrl(docsUrl),
+                      size: widget.roundtableMode ? 30 : 22,
+                      iconSize: widget.roundtableMode ? 16 : 13,
+                    ),
+                  if (PlatformUtils.isDesktop) ...[
+                    Flexible(
+                      child: _buildModelSearch(provider.models.isNotEmpty),
+                    ),
+                    _buildModelFilterButton(
+                      scheme,
+                      provider.models.isNotEmpty,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (const ProviderModelFetcher().supports(
+              _endpointTypeFor(_displayProvider),
+              catalogId: _displayProvider.catalogId,
+            ))
+              TextButton.icon(
+                style: studio
+                    ? roundtablePrimaryButtonStyle().copyWith(
+                        side: const WidgetStatePropertyAll(BorderSide.none))
+                    : null,
+                onPressed: _addModel,
+                icon: const Icon(CupertinoIcons.refresh, size: 14),
+                label: const Text('获取模型列表'),
+              ),
+            if (studio) const SizedBox(width: 8),
+            UiIconButton(
+              icon: CupertinoIcons.add,
+              tooltip: '添加模型',
+              onTap: () => _addModel(mode: AddModelDialogMode.manual),
+              size: studio ? 32 : 28,
+              iconSize: studio ? 18 : 15,
+            ),
+          ],
+        ),
+        if (PlatformUtils.isDesktop &&
+            _modelFilterOpen &&
+            provider.models.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _buildModelFilterTabs(scheme, provider.models),
+        ],
+        SizedBox(height: studio ? 12 : 4),
+        Container(
+          decoration: BoxDecoration(
+            color: studio ? scheme.surface : null,
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: provider.models.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Center(
+                    child: Text(
+                      studio ? '点击「+」手动添加模型' : '还没有配置模型，点右上角「添加模型」新增',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                )
+              : visibleModels.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Center(
                         child: Text(
-                          roundtableSubtitle,
+                          '没有匹配的模型',
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12,
                             color: scheme.onSurfaceVariant,
                           ),
                         ),
                       ),
-                  ],
-                ),
-              ),
-              if (widget.roundtableMode) ...[
-                Text(
-                  provider.enabled ? '已启用' : '未启用',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              UiSwitch(
-                value: provider.enabled,
-                onChanged: _onEnabledChanged,
-                width: 44,
-                height: 26,
-                toggleSize: 20,
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Text(
-                'API 密钥',
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
-              if (websiteUrl != null && websiteUrl.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                TextButton(
-                  onPressed: () => _openExternalUrl(websiteUrl),
-                  style: TextButton.styleFrom(
-                    foregroundColor: linkColor,
-                    textStyle: const TextStyle(fontSize: 12),
-                    backgroundColor: Colors.transparent,
-                    shadowColor: Colors.transparent,
-                    elevation: 0,
-                    side: BorderSide.none,
-                    padding: EdgeInsets.zero,
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ).copyWith(
-                    overlayColor: WidgetStateProperty.resolveWith((states) =>
-                        states.contains(WidgetState.focused)
-                            ? linkColor.withValues(alpha: 0.12)
-                            : Colors.transparent),
-                  ),
-                  child: Text(
-                    widget.roundtableMode ? '点击这里获取密钥' : '获取密钥',
-                    style: TextStyle(color: linkColor, fontSize: 12),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: _ApiKeyField(
-                  controller: _apiKeyController,
-                  focusNode: _apiKeyFocusNode,
-                  enabled: managed || !_loadingKey,
-                  readOnly: managed,
-                  hintText: managed
-                      ? (managedState?.isLoading == true ||
-                              managedKey?.isLoading == true
-                          ? '读取中…'
-                          : managedKey?.hasError == true
-                              ? '密钥读取失败，请点击检测'
-                              : '尚未读取到密钥，请点击检测')
-                      : (_loadingKey ? '读取中…' : '输入 API 密钥'),
-                  obscure: _obscureApiKey,
-                  onToggleObscure: () =>
-                      setState(() => _obscureApiKey = !_obscureApiKey),
-                  onSubmitted: (_) => _saveApiKey(),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: kModelServiceFieldHeight,
-                child: OutlinedButton(
-                  onPressed: _testingKey || managedState?.isLoading == true
-                      ? null
-                      : _testApiKey,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(
-                        UiFieldStyle.defaultBorderRadius,
-                      ),
+                    )
+                  : _buildModelList(
+                      provider,
+                      visibleModels,
+                      roundtableDefaults,
                     ),
-                  ),
-                  child: _testingKey
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('检测'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Text(
-                'API 地址',
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
-              const Spacer(),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(CupertinoIcons.gear_alt, size: 15),
-                tooltip: '请求配置',
-                onPressed: () => showRequestConfigDialog(
-                  context,
-                  provider: provider,
-                  ensureLocalId: _ensureLocalId,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          UiInputField(
-            height: kModelServiceFieldHeight,
-            controller: _baseUrlController,
-            focusNode: _baseUrlFocusNode,
-            readOnly: managed,
-            hintText: 'https://api.example.com',
-            onSubmitted: (_) => _saveBaseUrl(),
-          ),
-          if (widget.roundtableMode) ...[
-            const SizedBox(height: 6),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _baseUrlController,
-              builder: (context, value, _) {
-                final chatPreview = _chatEndpointPreview(value.text);
-                final imagePreview = isBeebridge
-                    ? _imageEditEndpointPreview(value.text, provider)
-                    : '';
-                return Wrap(
-                  spacing: 14,
-                  runSpacing: 4,
-                  children: [
-                    Text(
-                      '预览：$chatPreview',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                      ),
-                    ),
-                    if (imagePreview.isNotEmpty)
-                      Text(
-                        '图片编辑：$imagePreview',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color:
-                              scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ],
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        '已配置模型（${provider.models.length}）',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                    ),
-                    if (docsUrl != null)
-                      UiIconButton(
-                        icon: CupertinoIcons.doc_text,
-                        tooltip: '查看官方文档',
-                        onTap: () => _openExternalUrl(docsUrl),
-                        size: 22,
-                        iconSize: 13,
-                      ),
-                    if (PlatformUtils.isDesktop) ...[
-                      Flexible(
-                        child: _buildModelSearch(provider.models.isNotEmpty),
-                      ),
-                      _buildModelFilterButton(
-                        scheme,
-                        provider.models.isNotEmpty,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (const ProviderModelFetcher().supports(
-                _endpointTypeFor(_displayProvider),
-                catalogId: _displayProvider.catalogId,
-              ))
-                TextButton.icon(
-                  onPressed: _addModel,
-                  icon: const Icon(CupertinoIcons.refresh, size: 14),
-                  label: const Text('获取模型列表'),
-                ),
-              UiIconButton(
-                icon: CupertinoIcons.add,
-                tooltip: '添加模型',
-                onTap: () => _addModel(mode: AddModelDialogMode.manual),
-                size: 28,
-                iconSize: 15,
-              ),
-            ],
-          ),
-          if (PlatformUtils.isDesktop &&
-              _modelFilterOpen &&
-              provider.models.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _buildModelFilterTabs(scheme, provider.models),
-          ],
-          const SizedBox(height: 4),
-          Container(
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-              ),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: provider.models.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Center(
-                      child: Text(
-                        '还没有配置模型，点右上角「添加模型」新增',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  )
-                : visibleModels.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Center(
-                          child: Text(
-                            '没有匹配的模型',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      )
-                    : _buildModelList(
-                        provider,
-                        visibleModels,
-                        roundtableDefaults,
-                      ),
-          ),
-        ],
-      ),
+        ),
+      ],
+    );
+    return SingleChildScrollView(
+      padding: studio
+          ? const EdgeInsets.fromLTRB(30, 26, 30, 32)
+          : const EdgeInsets.fromLTRB(20, 18, 20, 24),
+      child: studio
+          ? Center(
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 900),
+                  child: content))
+          : content,
     );
   }
 }

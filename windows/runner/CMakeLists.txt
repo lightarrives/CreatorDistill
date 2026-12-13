@@ -43,7 +43,7 @@ if(ZHIBAN_FLUTTER_HAS_IMPELLER_SWITCH)
 endif()
 
 # Force MSVC to read source files as UTF-8 so non-ASCII content (e.g. the window
-# title L"博主圆桌" in main.cpp) parses correctly and never trips C4819, which the
+# title L"博主蒸馏" in main.cpp) parses correctly and never trips C4819, which the
 # standard /WX setting would escalate to a build error on GBK (code page 936).
 if(MSVC)
   target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")

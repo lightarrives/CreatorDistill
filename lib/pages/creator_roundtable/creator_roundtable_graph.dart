@@ -634,7 +634,7 @@ class _CreatorRoundtableGraphState extends State<CreatorRoundtableGraph>
                 Semantics(
                   expanded: !options.collapsed,
                   child: Material(
-                    color: const Color(0xFFFAFDFE),
+                    color: const Color(0xFF26272B),
                     child: InkWell(
                       hoverColor: RoundtablePalette.inputFill,
                       splashFactory: NoSplash.splashFactory,
@@ -1157,9 +1157,9 @@ class _CreatorRoundtableGraphState extends State<CreatorRoundtableGraph>
             scheme.primary.withValues(alpha: .018), scheme.surface);
         Color nodeColor(_GraphKind kind) => switch (kind) {
               _GraphKind.author => RoundtablePalette.ink,
-              _GraphKind.creator => const Color(0xFF0F766E),
+              _GraphKind.creator => const Color(0xFF54CDB7),
               _GraphKind.topic => scheme.primary,
-              _GraphKind.method => const Color(0xFF2D6E9E),
+              _GraphKind.method => const Color(0xFF6EABE8),
               _GraphKind.condition => scheme.tertiary,
             };
         final nodeById = useConstellation
@@ -1178,9 +1178,9 @@ class _CreatorRoundtableGraphState extends State<CreatorRoundtableGraph>
                 scatter: options.scatter,
                 textDirection: Directionality.of(context),
                 textScaler: MediaQuery.textScalerOf(context),
-                creatorColor: const Color(0xFF0F766E),
+                creatorColor: const Color(0xFF54CDB7),
                 primaryColor: scheme.primary,
-                methodColor: const Color(0xFF2D6E9E),
+                methodColor: const Color(0xFF6EABE8),
                 conditionColor: scheme.tertiary,
                 edgeColor: scheme.outlineVariant,
                 surfaceColor: RoundtablePalette.surface,
@@ -1400,9 +1400,9 @@ class _CreatorRoundtableGraphState extends State<CreatorRoundtableGraph>
                         nodes.any((node) => node.kind == _GraphKind.creator),
                     hasTopics:
                         nodes.any((node) => node.kind == _GraphKind.topic),
-                    creatorColor: const Color(0xFF0F766E),
+                    creatorColor: const Color(0xFF54CDB7),
                     primaryColor: scheme.primary,
-                    methodColor: const Color(0xFF2D6E9E),
+                    methodColor: const Color(0xFF6EABE8),
                     conditionColor: scheme.tertiary,
                   ),
                 ),

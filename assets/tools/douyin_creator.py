@@ -181,14 +181,47 @@ def work_data(work, author_id, allow_coauthored=False):
         "duration_ms": video.get("duration") or work.get("duration") or 0,
         "published_at": work.get("create_time") or 0,
         "pinned": work.get("is_top") in (1, "1"),
-        "likes": stats.get("digg_count") or 0,
-        "comments": stats.get("comment_count") or 0,
-        "collects": stats.get("collect_count") or 0,
-        "shares": stats.get("share_count") or 0,
+        "likes": stats.get("digg_count"),
+        "comments": stats.get("comment_count"),
+        "collects": stats.get("collect_count"),
+        "shares": stats.get("share_count"),
         "publisher": str(author.get("nickname") or ""),
         "publisher_account_id": str(author.get("sec_uid") or ""),
         "coauthored": not is_publisher and is_coauthor,
     }
+
+
+async def read_comments(handler, work_id, cursor):
+    if not isinstance(work_id, str) or not _WORK_ID_RE.fullmatch(work_id):
+        raise RequestError("invalid_link")
+    if type(cursor) is not int or cursor < 0:
+        raise RequestError("invalid_link")
+    pages = handler.fetch_post_comment(work_id, cursor=cursor, page_counts=20, max_counts=20)
+    try:
+        page = await anext(pages, None)
+    finally:
+        await pages.aclose()
+    raw = page._to_raw() if page is not None else {}
+    if _is_explicit_auth_error(raw):
+        raise RequestError("auth_expired")
+    if not isinstance(raw, dict) or raw.get("status_code") not in (0, "0"):
+        raise RequestError("empty_response")
+    items = raw.get("comments")
+    if items is None and raw.get("total") == 0:
+        items = []
+    if not isinstance(items, list):
+        raise RequestError("empty_response")
+    rows = []
+    for item in items:
+        if not isinstance(item, dict) or str(item.get("aweme_id", work_id)) != work_id:
+            continue
+        text = str(item.get("text") or "").strip()
+        if text and item.get("cid"):
+            rows.append({"id": str(item["cid"]), "text": text,
+                         "likes": item.get("digg_count")})
+    next_cursor = raw.get("cursor")
+    return {"items": rows, "next_cursor": next_cursor if raw.get("has_more") in (1, "1")
+            and type(next_cursor) is int and next_cursor > cursor else None}
 
 
 async def run(request):
@@ -209,6 +242,9 @@ async def run(request):
         "max_retries": 1,
         "enable_bark": False,
     })
+    if "comments_for" in request:
+        request["stage"] = "作品评论"
+        return await read_comments(handler, request["comments_for"], request.get("cursor", 0))
     author_id = request.get("author_id")
     result = {}
     work_author = {}
@@ -232,6 +268,8 @@ async def run(request):
             user_agent,
         )
         if target_kind == "author":
+            if request.get("video_only") is True:
+                return {}
             author_id = target_id
         else:
             work_id = target_id
@@ -243,6 +281,9 @@ async def run(request):
             if str(work.get("aweme_id")) != str(work_id) or not author_id:
                 raise RequestError("empty_response")
             result["work"] = work_data(work, author_id)
+            if request.get("video_only") is True:
+                result["author"] = {"id": author_id, "name": work_author.get("nickname") or ""}
+                return result
     cursor = request.get("cursor", 0)
     default_count = 12 if "work" in result else 20
     count = request.get("count", default_count)

@@ -24,12 +24,13 @@ class DouyinCreatorRuntime {
 
   final Directory? _supportDirectory;
 
+  static Directory toolsDirectory(Directory support) => Directory(
+      '${support.path}/community-douyin/managed-uv${CreatorRuntimeSources.uvVersion}-py${CreatorRuntimeSources.pythonVersion}-${CreatorRuntimeSources.f2Commit}');
+
   Future<DouyinRuntimePaths> prepare(
       String adapter, DouyinReadProgress progress) async {
     final support = _supportDirectory ?? await getApplicationSupportDirectory();
-    final root = Directory('${support.path}/community-douyin');
-    final tools = Directory(
-        '${root.path}/managed-uv${CreatorRuntimeSources.uvVersion}-py${CreatorRuntimeSources.pythonVersion}-${CreatorRuntimeSources.f2Commit}');
+    final tools = toolsDirectory(support);
     final python = Platform.isWindows
         ? '${tools.path}/env/Scripts/python.exe'
         : '${tools.path}/env/bin/python';
@@ -71,7 +72,7 @@ class DouyinCreatorRuntime {
     if (await marker.exists() && await File(python).exists()) return;
     if (await marker.exists()) await marker.delete();
     progress(DouyinReadStep.installationTool, '正在准备安装工具…');
-    final uv = await _uv(support,
+    final uv = await prepareUv(support,
         (message) => progress(DouyinReadStep.installationTool, message));
     await tools.create(recursive: true);
     final environment = {
@@ -232,10 +233,10 @@ class DouyinCreatorRuntime {
     );
   }
 
-  Future<String> _uv(Directory support, void Function(String) progress) {
+  static Future<String> prepareUv(Directory support, void Function(String) progress) {
     final spec = CreatorRuntimeSources.uvWheelFor(Abi.current());
     if (spec == null) {
-      throw const CreatorWorkflowException('当前系统暂不支持抖音作品解析。');
+      throw const CreatorWorkflowException('当前系统暂不支持此解析组件。');
     }
     final executable = Platform.isWindows ? 'uv.exe' : 'uv';
     return CreatorComponentInstaller('community-douyin/components',

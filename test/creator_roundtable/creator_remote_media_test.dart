@@ -42,6 +42,24 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
 
+  test('独立视频解析校验原片，拒绝无效内容和跨域重定向，不覆盖已有文件', () async {
+    final root = await Directory.systemTemp.createTemp('video-download-');
+    addTearDown(() => root.delete(recursive: true));
+    final adapter = _MediaAdapter();
+    final media = CreatorRemoteMedia(adapter: adapter);
+    addTearDown(media.close);
+    final file = File('${root.path}/video-analysis/a.mp4');
+    const base = 'https://v.douyinvod.com';
+    await media.downloadVideo('$base/video', file, CancelToken());
+    expect(await file.readAsBytes(), adapter.bytes);
+    for (final path in ['bad', 'redirect']) {
+      await expectLater(media.downloadVideo('$base/$path', file, CancelToken()),
+          throwsA(isA<Exception>()));
+      expect(await file.readAsBytes(), adapter.bytes);
+      expect(await File('${file.path}.part').exists(), isFalse);
+    }
+  });
+
   test('归档直链 MP4，复用已存文件并能补回丢失的副本', () async {
     final store = await LocalWorkspaceStore.open(
         factory: databaseFactoryFfi, path: inMemoryDatabasePath);

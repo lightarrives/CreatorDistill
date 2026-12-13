@@ -8,30 +8,30 @@ import 'services/creator_asset_workflow.dart';
 
 /// Unified visual tokens aligned with the finalized Blogger Distillation UI.
 abstract final class RoundtablePalette {
-  static const canvas = Color(0xFFF5F8FB);
-  static const surface = Color(0xFFFFFFFF);
-  static const ink = Color(0xFF182332);
-  static const inkHover = Color(0xFF27384E);
-  static const secondary = Color(0xFF54687D);
-  static const muted = Color(0xFF74879A);
-  static const line = Color(0xFFE2EAF0);
-  static const softLine = Color(0xFFB2E2E9);
-  static const soft = Color(0xFFEAF8FA);
-  static const selected = Color(0xFFD7F3F7);
-  static const selectedInk = Color(0xFF0B3C46);
-  static const accent = Color(0xFF007287);
-  static const inputFill = Color(0xFFF4F8FB);
-  static const inputHoverFill = Color(0xFFF8FBFD);
-  static const inputBorder = Color(0xFFD6E2EC);
-  static const inputFocus = Color(0xFF26A9BE);
-  static const userBubble = Color(0xFFDAF3F8);
-  static const userBubbleInk = Color(0xFF0E3540);
-  static const aiCardFill = Color(0xFFF6FAFB);
-  static const aiCardBorder = Color(0xFFE6EFF3);
-  static const historyBg = Color(0xFFF8FBFD);
-  static const warningSurface = Color(0xFFFFFBF2);
-  static const warningDot = Color(0xFFD97706);
-  static const warningInk = Color(0xFF9A5B04);
+  static const canvas = Color(0xFF161619);
+  static const surface = Color(0xFF222226);
+  static const ink = Color(0xFFF8F7F5);
+  static const inkHover = Color(0xFFA8FFE4);
+  static const secondary = Color(0xFFC3C2C8);
+  static const muted = Color(0xFFA3A1AC);
+  static const line = Color(0xFF414147);
+  static const softLine = Color(0xFF41665C);
+  static const soft = Color(0xFF223A37);
+  static const selected = Color(0xFF254641);
+  static const selectedInk = Color(0xFF9AFFDC);
+  static const accent = Color(0xFF85F8D6);
+  static const inputFill = Color(0xFF1B1B1F);
+  static const inputHoverFill = Color(0xFF333339);
+  static const inputBorder = Color(0xFF505057);
+  static const inputFocus = Color(0xFF85F8D6);
+  static const userBubble = Color(0xFF22413F);
+  static const userBubbleInk = Color(0xFFD9FFF6);
+  static const aiCardFill = Color(0xFF27272D);
+  static const aiCardBorder = Color(0xFF414147);
+  static const historyBg = Color(0xFF18181B);
+  static const warningSurface = Color(0xFF372C23);
+  static const warningDot = Color(0xFFFFB560);
+  static const warningInk = Color(0xFFFFD39C);
 
   static const cardRadius = 14.0;
   static const controlRadius = 10.0;
@@ -71,23 +71,27 @@ ButtonStyle roundtablePrimaryButtonStyle({
       visualDensity: VisualDensity.standard,
       backgroundColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.disabled)) {
-          return const Color(0xFFEDF1F4);
+          return const Color(0xFF39393D);
         }
         if (states.contains(WidgetState.hovered) ||
             states.contains(WidgetState.pressed)) {
           return RoundtablePalette.inkHover;
         }
-        return RoundtablePalette.ink;
+        return RoundtablePalette.accent;
       }),
       foregroundColor: WidgetStateProperty.resolveWith((states) =>
           states.contains(WidgetState.disabled)
               ? const Color(0xFF8593A3)
-              : Colors.white),
+              : const Color(0xFF082B22)),
       shape: WidgetStatePropertyAll(
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
       ),
       textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        TextStyle(
+            fontFamily: 'PingFang SC',
+            fontFamilyFallback: ['Microsoft YaHei', 'sans-serif'],
+            fontSize: 13,
+            fontWeight: FontWeight.w600),
       ),
     );
 
@@ -103,10 +107,10 @@ ButtonStyle roundtableSecondaryButtonStyle({
       visualDensity: VisualDensity.standard,
       backgroundColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.disabled)) {
-          return const Color(0xFFEDF1F4);
+          return const Color(0xFF39393D);
         }
         if (states.contains(WidgetState.hovered)) {
-          return const Color(0xFFF5F9FB);
+          return const Color(0xFF323237);
         }
         return RoundtablePalette.surface;
       }),
@@ -123,7 +127,11 @@ ButtonStyle roundtableSecondaryButtonStyle({
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
       ),
       textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        TextStyle(
+            fontFamily: 'PingFang SC',
+            fontFamilyFallback: ['Microsoft YaHei', 'sans-serif'],
+            fontSize: 13,
+            fontWeight: FontWeight.w500),
       ),
     );
 
@@ -132,12 +140,12 @@ ButtonStyle roundtableSecondaryButtonStyle({
 ThemeData roundtableDialogTheme(BuildContext context) =>
     applyRoundtableTheme(Theme.of(context));
 
-/// Applies the calm slate/teal Roundtable palette to an existing [ThemeData]
+/// Applies the studio palette to an existing [ThemeData]
 /// (used both for dialogs and as the root theme of the standalone roundtable app).
 ThemeData applyRoundtableTheme(ThemeData base) {
   final scheme = base.colorScheme.copyWith(
     primary: RoundtablePalette.accent,
-    onPrimary: Colors.white,
+    onPrimary: const Color(0xFF082B22),
     primaryContainer: RoundtablePalette.soft,
     onPrimaryContainer: RoundtablePalette.selectedInk,
     secondary: RoundtablePalette.secondary,
@@ -156,6 +164,7 @@ ThemeData applyRoundtableTheme(ThemeData base) {
   );
   return base.copyWith(
     colorScheme: scheme,
+    scaffoldBackgroundColor: RoundtablePalette.canvas,
     dialogTheme: DialogThemeData(
       backgroundColor: RoundtablePalette.surface,
       surfaceTintColor: Colors.transparent,
@@ -168,12 +177,16 @@ ThemeData applyRoundtableTheme(ThemeData base) {
         borderRadius: BorderRadius.circular(16),
       ),
       titleTextStyle: const TextStyle(
+        fontFamily: 'PingFang SC',
+        fontFamilyFallback: ['Microsoft YaHei', 'sans-serif'],
         fontSize: 16,
         fontWeight: FontWeight.w700,
         color: RoundtablePalette.ink,
         height: 1.3,
       ),
       contentTextStyle: const TextStyle(
+        fontFamily: 'PingFang SC',
+        fontFamilyFallback: ['Microsoft YaHei', 'sans-serif'],
         fontSize: 13.5,
         color: RoundtablePalette.secondary,
         height: 1.55,
@@ -221,12 +234,12 @@ ThemeData applyRoundtableTheme(ThemeData base) {
           states.contains(WidgetState.selected)
               ? RoundtablePalette.accent
               : Colors.transparent),
-      checkColor: const WidgetStatePropertyAll(Colors.white),
+      checkColor: const WidgetStatePropertyAll(Color(0xFF082B22)),
       side: const BorderSide(color: RoundtablePalette.inputBorder, width: 1.4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: RoundtablePalette.ink,
+      backgroundColor: const Color(0xFF303034),
       contentTextStyle: const TextStyle(
         fontSize: 13,
         color: Colors.white,
@@ -273,7 +286,7 @@ Future<T?> showRoundtableDialog<T>({
     showDialog<T>(
       context: context,
       barrierDismissible: barrierDismissible,
-      barrierColor: barrierColor ?? const Color(0x52182332),
+      barrierColor: barrierColor ?? const Color(0x95060609),
       useRootNavigator: useRootNavigator,
       builder: (dialogContext) => Theme(
         data: roundtableDialogTheme(dialogContext),
@@ -450,7 +463,7 @@ class RoundtableSegmentedControl<T> extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
       decoration: BoxDecoration(
-        color: const Color(0xFFEEF4F7),
+        color: const Color(0xFF333439),
         borderRadius: BorderRadius.circular(9),
       ),
       child: IntrinsicWidth(
@@ -470,7 +483,7 @@ class RoundtableSegmentedControl<T> extends StatelessWidget {
                         padding: EdgeInsets.symmetric(horizontal: 1),
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: RoundtablePalette.inputBorder,
                             borderRadius: BorderRadius.all(Radius.circular(7)),
                             boxShadow: [
                               BoxShadow(
@@ -1233,14 +1246,14 @@ class CreatorSyncStatusBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final (dotColor, pillBg, pillFg) = switch (status) {
       CreatorSyncVisualStatus.running => (
-          const Color(0xFF0099B3),
-          const Color(0xFFE2F6FA),
+          const Color(0xFF85F8D6),
+          const Color(0xFF203D3A),
           RoundtablePalette.accent,
         ),
       CreatorSyncVisualStatus.success => (
           const Color(0xFF1C9C5E),
-          const Color(0xFFE6F7EE),
-          const Color(0xFF18794B),
+          const Color(0xFF254239),
+          const Color(0xFF91ECC1),
         ),
       CreatorSyncVisualStatus.paused => (
           RoundtablePalette.warningDot,
@@ -1248,14 +1261,14 @@ class CreatorSyncStatusBar extends StatelessWidget {
           RoundtablePalette.warningInk,
         ),
       CreatorSyncVisualStatus.failed => (
-          const Color(0xFFCF3348),
-          const Color(0xFFFDECEF),
-          const Color(0xFFB4233B),
+          const Color(0xFFFF788C),
+          const Color(0xFF492931),
+          const Color(0xFFFF9AAB),
         ),
       CreatorSyncVisualStatus.idle => (
           const Color(0xFF9FB0C0),
-          const Color(0xFFF1F5F9),
-          const Color(0xFF4F6478),
+          const Color(0xFF303034),
+          const Color(0xFFB4B5BC),
         ),
     };
 
@@ -1320,7 +1333,7 @@ class CreatorSyncStatusBar extends StatelessWidget {
                           subtitle,
                           style: const TextStyle(
                             fontSize: 12,
-                            color: Color(0xFF6C8094),
+                            color: Color(0xFFAAAAB2),
                           ),
                         ),
                     ],
@@ -1336,7 +1349,7 @@ class CreatorSyncStatusBar extends StatelessWidget {
                           minimumSize: const Size(0, 30),
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           backgroundColor: RoundtablePalette.inputFill,
-                          foregroundColor: const Color(0xFF4A6277),
+                          foregroundColor: const Color(0xFFC3C8CE),
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(8)),
                           textStyle: const TextStyle(
@@ -1351,7 +1364,7 @@ class CreatorSyncStatusBar extends StatelessWidget {
                             UiCollapsibleChevron(
                               expanded: logsOpen,
                               size: 11.5,
-                              color: const Color(0xFF4A6277),
+                              color: const Color(0xFFC3C8CE),
                             ),
                           ],
                         ),
@@ -1373,8 +1386,10 @@ class CreatorSyncStatusBar extends StatelessWidget {
             SizedBox(
               height: 3,
               child: LinearProgressIndicator(
-                value: progress == null ? null : math.min(1, math.max(0.08, progress!)),
-                backgroundColor: const Color(0xFFEAF2F6),
+                value: progress == null
+                    ? null
+                    : math.min(1, math.max(0.08, progress!)),
+                backgroundColor: const Color(0xFF33363A),
                 color: RoundtablePalette.accent,
               ),
             ),
@@ -1384,8 +1399,8 @@ class CreatorSyncStatusBar extends StatelessWidget {
                 ? const SizedBox.shrink()
                 : Container(
                     decoration: const BoxDecoration(
-                      color: Color(0xFFF7FAFC),
-                      border: Border(top: BorderSide(color: Color(0xFFEDF2F6))),
+                      color: Color(0xFF1B1B1E),
+                      border: Border(top: BorderSide(color: Color(0xFF3C3C41))),
                     ),
                     constraints: const BoxConstraints(maxHeight: 148),
                     child: ListView.separated(
@@ -1400,30 +1415,30 @@ class CreatorSyncStatusBar extends StatelessWidget {
                         final (tagBg, tagFg, textColor, mark, markColor) =
                             switch (entry.state) {
                           CreatorSyncLogState.active => (
-                              const Color(0xFFDCF4F8),
+                              const Color(0xFF25443E),
                               RoundtablePalette.accent,
-                              const Color(0xFF123C47),
+                              const Color(0xFFC6F9F2),
                               '…',
-                              const Color(0xFF00859C),
+                              const Color(0xFF7FEBD3),
                             ),
                           CreatorSyncLogState.warning => (
-                              const Color(0xFFFEF3C7),
-                              const Color(0xFFB45309),
-                              const Color(0xFF92400E),
+                              const Color(0xFF402E24),
+                              const Color(0xFFFCC180),
+                              const Color(0xFFFBCBA0),
                               '⚠',
                               const Color(0xFFD97706),
                             ),
                           CreatorSyncLogState.error => (
-                              const Color(0xFFFDECEF),
-                              const Color(0xFFB4233B),
-                              const Color(0xFF9E2438),
+                              const Color(0xFF492931),
+                              const Color(0xFFFF9AAB),
+                              const Color(0xFFFF8999),
                               '!',
-                              const Color(0xFFCF3348),
+                              const Color(0xFFFF788C),
                             ),
                           CreatorSyncLogState.done => (
-                              const Color(0xFFE9F1F6),
-                              const Color(0xFF4C657A),
-                              const Color(0xFF425669),
+                              const Color(0xFF2E3034),
+                              const Color(0xFFBCC4CC),
+                              const Color(0xFFCDCFDA),
                               '✓',
                               const Color(0xFF1C9C5E),
                             ),

@@ -352,6 +352,16 @@ class DouyinCreatorService {
     return _read(cookie, {'url': normalized}, onStatus);
   }
 
+  Future<Map<String, dynamic>> readVideo({
+    required String cookie,
+    required String link,
+    required DouyinReadProgress onStatus,
+  }) => _read(cookie, {'url': normalizeLink(link), 'video_only': true}, onStatus);
+
+  Future<Map<String, dynamic>> readComments({
+    required String cookie, required String workId, int cursor=0,
+  }) => _read(cookie, {'comments_for':workId,'cursor':cursor}, (_,__) {});
+
   Future<Map<String, dynamic>> readSyncedWork({
     required String cookie,
     required String authorId,

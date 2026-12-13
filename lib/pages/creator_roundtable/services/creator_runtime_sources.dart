@@ -60,6 +60,11 @@ abstract final class CreatorRuntimeSources {
     return (urls: _pypi('${spec.dir}/uv-$uvVersion-py3-none-${spec.platform}.whl'), digest: spec.digest);
   }
 
+  static const audioModel = (
+    url: 'https://download.pytorch.org/torchaudio/models/hdemucs_high_trained.pt',
+    digest: 'a004b2790d73ffeaa535db458a1a79b539dfdbafbccc31f275d07e632ebd7816',
+  );
+
   // Transcription runtime (FFmpeg + whisper.cpp + ggml-base.bin)
   static ({List<String> urls, String digest, String platformName})? ffmpegWheelFor(Abi abi) {
     final spec = switch (abi) {

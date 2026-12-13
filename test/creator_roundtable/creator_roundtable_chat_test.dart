@@ -219,7 +219,9 @@ void main() {
 
         expect(redAt(corner + const Offset(5, 1)), lessThan(80));
         expect(redAt(corner + const Offset(1, 5)), lessThan(80));
-        expect(redAt(corner + const Offset(12, 6)), greaterThan(180));
+        // The new graphite panel should still contrast with the black scene.
+        expect(redAt(corner + const Offset(12, 6)),
+            greaterThan(redAt(corner + const Offset(5, 1)) + 12));
       } finally {
         image.dispose();
       }
