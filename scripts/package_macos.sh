@@ -22,7 +22,12 @@ echo "博主蒸馏 $version ($build) $arch -> $out"
 mkdir -p "$(dirname "$out")"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/creator-release.XXXXXXXX")
 cleanup() {
+  local status=$?
   if mount | grep -Fq " on $tmp/verify ("; then hdiutil detach "$tmp/verify" || return; fi
+  if [[ $status != 0 && -f "$tmp/$name" ]]; then
+    echo "DMG retained for verification or notarization recovery: $tmp/$name" >&2
+    return
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -33,7 +38,14 @@ check_app() {
   [[ $(plutil -extract CFBundleVersion raw "$plist") == "$build" ]]
   [[ $(lipo -archs "$1/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")") == "$arch" ]]
 }
-printf 'ARCHS = %s\nONLY_ACTIVE_ARCH = NO\n' "$arch" > "$tmp/arch.xcconfig"
+# Sign the staged copy with Developer ID below. Building it must not require
+# a separate Apple Development identity or change Xcode's project settings.
+cat > "$tmp/arch.xcconfig" <<EOF
+ARCHS = $arch
+ONLY_ACTIVE_ARCH = NO
+CODE_SIGNING_ALLOWED = NO
+CODE_SIGNING_REQUIRED = NO
+EOF
 XCODE_XCCONFIG_FILE="$tmp/arch.xcconfig" bash scripts/build_macos.sh --release
 mkdir "$tmp/image" "$tmp/verify"
 app="$tmp/image/博主蒸馏.app"
