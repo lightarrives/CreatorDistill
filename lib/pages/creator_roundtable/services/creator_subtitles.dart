@@ -3,6 +3,13 @@ const maxCreatorSubtitleBytes = _maxCaptionBytes;
 
 typedef CreatorSubtitle = ({int startMs, int endMs, String text});
 
+final _musicMarker = RegExp(
+  r'^(?:[\[(（【]\s*(?:(?:upbeat|background|instrumental|soft|dramatic)\s+)?(?:music(?:\s+playing)?|背景音乐|音乐|音樂|配乐|纯音乐)\s*[\])）】]|[♪♫♬🎵🎶\s])+$',
+  caseSensitive: false,
+);
+
+bool isCreatorMusicMarker(String text) => _musicMarker.hasMatch(text.trim());
+
 // A silent recording can cause Whisper to repeat its initial language hint.
 bool isCreatorPromptEcho(String text) => RegExp(
       r'^(?:以下是普通[话話]的句子[，,。.]?)?(?:[请請]使用[简簡][体體]中文[输輸]出)[。.!！]?$',

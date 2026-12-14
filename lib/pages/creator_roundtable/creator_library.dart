@@ -518,7 +518,7 @@ class _LibraryVideoState extends State<_LibraryVideo> {
                 )
               : null,
         );
-  late final cues = <CreatorSubtitle>[
+  late final _storedCues = <CreatorSubtitle>[
     for (final c in (widget.metadata['transcript_cues'] as List? ?? []).whereType<Map>())
       if (c['start_ms'] is int && c['text'] is String)
         (
@@ -527,9 +527,18 @@ class _LibraryVideoState extends State<_LibraryVideo> {
           text: c['text'] as String,
         ),
   ];
-  late final text = (widget.work['transcript'] as String? ?? '').trim().isNotEmpty
-      ? widget.work['transcript'] as String
-      : cues.map((c) => c.text).join('\n');
+  // Retranscribed text can include timecodes. Check the actual cue text first.
+  late final _storedText = widget.work['transcript'] as String? ?? '';
+  late final _musicOnly = widget.metadata['transcript_source'] == 'local_asr' &&
+      (_storedCues.isNotEmpty
+          ? _storedCues.every((c) => isCreatorMusicMarker(c.text))
+          : isCreatorMusicMarker(_storedText));
+  late final cues = _musicOnly ? const <CreatorSubtitle>[] : _storedCues;
+  late final text = _musicOnly
+      ? ''
+      : _storedText.trim().isNotEmpty
+          ? _storedText
+          : cues.map((c) => c.text).join('\n');
   late Future<bool> needsUpdate = _checkVersion();
 
   Future<bool> _checkVersion() async {
@@ -649,7 +658,7 @@ class _LibraryVideoState extends State<_LibraryVideo> {
                 : () => widget.review!(cues, text, hasMedia ? playback : null),
             child: const Text('校对'),
           ),
-        ] else if (hasMedia && widget.progress == null)
+        ] else if (!_musicOnly && hasMedia && widget.progress == null)
           OutlinedButton(
             style: roundtableSecondaryButtonStyle(minHeight: 30),
             onPressed: widget.retranscribe,
@@ -835,7 +844,23 @@ class _LibraryVideoState extends State<_LibraryVideo> {
                               child: Text(widget.canConfigure ? '去配置模型' : '更新知识')),
                         ]);
                       }),
-                      Expanded(
+                      if (_musicOnly && widget.progress == null)
+                        const Expanded(
+                          child: Center(
+                            child: SingleChildScrollView(
+                              padding: EdgeInsets.all(18),
+                              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                Icon(CupertinoIcons.music_note_2, size: 24, color: RoundtablePalette.muted),
+                                SizedBox(height: 12),
+                                Text('仅检测到背景音乐', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                                SizedBox(height: 8),
+                                Text('未识别到人声，可在「更多操作」中导入字幕。',
+                                    textAlign: TextAlign.center, style: _caption),
+                              ]),
+                            ),
+                          ),
+                        )
+                      else Expanded(
                         child: cues.isEmpty
                             ? SingleChildScrollView(
                                 child: SelectableText(
@@ -888,7 +913,7 @@ class _LibraryVideoState extends State<_LibraryVideo> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              widget.tools(s.hasData && text.isNotEmpty),
+              widget.tools(s.hasData && (text.isNotEmpty || _musicOnly)),
               if (widget.media == null || missing)
                 OutlinedButton(
                   onPressed: widget.archive,

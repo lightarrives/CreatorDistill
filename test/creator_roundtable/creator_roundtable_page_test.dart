@@ -1415,6 +1415,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('作品页识别历史纯音乐转写，保留混合口播和导入字幕', (tester) async {
+    final store = _ProfileImportStore();
+    store.creators.add({
+      'id': 'a', 'name': '音乐样本', 'work_count': 4,
+      'source_account_id': 'author', 'channel': 'douyin',
+    });
+    for (final (i, lines) in <List<String>>[
+      ['[Music]'],
+      ['[音乐]', '(upbeat music)'],
+      ['[Music]', '今天我们来到了临汾'],
+      ['[Music]'],
+    ].indexed) {
+      store.works!.add({
+        'id': 'w$i', 'creator_id': 'a', 'source_version': 1,
+        'source_work_id': '10000000000$i', 'title': '样本作品$i',
+        'published_at': 15000 - i, 'channel': 'douyin',
+        'transcript': i == 1 ? '00:00 → 00:01\n[音乐]\n\n00:01 → 00:02\n(upbeat music)' : lines.join('\n'),
+        'metadata': jsonEncode({
+          'transcript_source': i == 3 ? 'local_subtitle' : 'local_asr',
+          'transcript_cues': [
+            for (final (j, line) in lines.indexed)
+              {'start_ms': j * 1000, 'end_ms': (j + 1) * 1000, 'text': line},
+          ],
+        }),
+      });
+    }
+    await open(tester, const Size(1080, 720), standalone: true, store: store,
+        mediaDirectory: () async => cache, adapter: _UpdateAdapter.new, douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    await tester.tap(find.widgetWithText(ListTile, '音乐样本'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 4; i++) {
+      await tester.enterText(find.byKey(const ValueKey('library-search')), '样本作品$i');
+      await tester.pumpAndSettle();
+      final music = i < 2;
+      expect(find.text('仅检测到背景音乐'), music ? findsOneWidget : findsNothing);
+      expect(find.text('已保存逐字稿'), music ? findsNothing : findsOneWidget);
+      expect(find.text('校对'), music ? findsNothing : findsOneWidget);
+      expect(find.byTooltip('复制全文'), music ? findsNothing : findsOneWidget);
+      expect(find.byTooltip('搜索逐字稿'), music ? findsNothing : findsOneWidget);
+      expect(find.text(' 下载 '), music ? findsNothing : findsOneWidget);
+      if (music) {
+        expect(find.text('[Music]'), findsNothing);
+        expect(find.text('这版逐字稿尚未用于蒸馏'), findsNothing);
+      }
+    }
+  });
+
   testWidgets('逐段校对保留原时间并提示更新知识，取消不写入', (tester) async {
     final store = _ReviewStore();
     store.creators.add({'id': 'a','name': '校对样本','work_count': 1,'source_account_id': 'author','channel': 'douyin'});

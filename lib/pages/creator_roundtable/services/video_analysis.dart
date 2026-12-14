@@ -54,18 +54,13 @@ class VideoTask {
   bool musicOnly = false;
   bool promptEcho = false;
 
-  static final _music = RegExp(
-    r'^(?:[\[(（【]\s*(?:(?:upbeat|background|instrumental|soft|dramatic)\s+)?(?:music(?:\s+playing)?|背景音乐|音乐|音樂|配乐|纯音乐)\s*[\])）】]|[♪♫♬🎵🎶\s])+$',
-    caseSensitive: false,
-  );
-
   void setTranscript(List<CreatorSubtitle> raw) {
     final clean = raw
         .where((c) => c.text.trim().isNotEmpty && !isCreatorPromptEcho(c.text))
         .toList()
       ..sort((a, b) => a.startMs.compareTo(b.startMs));
     promptEcho = clean.isEmpty && raw.any((c) => isCreatorPromptEcho(c.text));
-    musicOnly = clean.isNotEmpty && clean.every((c) => _music.hasMatch(c.text.trim()));
+    musicOnly = clean.isNotEmpty && clean.every((c) => isCreatorMusicMarker(c.text));
     cues = musicOnly ? [] : clean;
   }
 
