@@ -58,6 +58,8 @@ class _VideoAnalysisPanelState extends State<VideoAnalysisPanel> {
         _filter = '';
         _current = widget.analysis.tasks.firstWhere((e) => e.batch == batch);
       });
+    } on DouyinWebViewException catch (error) {
+      _notice(error.message);
     } catch (_) {
       _notice('无法检查抖音登录状态，请重新授权后再试。');
     } finally {

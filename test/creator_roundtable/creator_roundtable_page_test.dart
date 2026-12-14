@@ -1108,6 +1108,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Windows 登录组件不可用时显示重试入口，返回后停止检查',
+      (tester) async {
+    // The widget test host has no native WebView2 plugin.
+    await open(tester, const Size(1066, 744),
+        standalone: true, douyinSession: '');
+    await tester.enterText(find.byKey(const ValueKey('roundtable-welcome-link')),
+        'https://v.douyin.com/ABCD/');
+    for (final label in ['添加博主', '登录抖音并继续', '前往授权', '重新加载']) {
+      await tester.tap(find.text(label));
+      // The underlying creator dialog stays busy throughout authorization.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(find.textContaining('WebView2'), findsOneWidget);
+    expect(find.text('重新加载'), findsOneWidget);
+    await tester.tap(find.text('上一步'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('前往授权'), findsOneWidget);
+    expect(find.textContaining('WebView2'), findsNothing);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }, skip: !Platform.isWindows);
+
   testWidgets('首次入席前可从顶栏打开视频解析并返回圆桌', (tester) async {
     await open(tester, const Size(1066, 744),
         standalone: true, mediaDirectory: () async => cache);
@@ -4702,6 +4727,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('退出登录产生的标记和伪造的会话字段不能当成已授权', () {
+    for (final value in ['deleted', 'NULL', '0', '""', 'x; sessionid=new']) {
+      expect(formatDouyinCookieHeader([
+        Cookie(name: 'sessionid', value: value, domain: '.douyin.com'),
+      ]), isEmpty);
+    }
+  });
+
   test('formatDouyinCookieHeader 优先精确域名去重并校验登录态字段', () {
     expect(
       formatDouyinCookieHeader([
@@ -5145,6 +5178,12 @@ void main() {
     expect(find.text('检查中…'), findsNothing);
     expect(find.text('已授权'), findsOneWidget);
     expect(find.text('重新授权'), findsOneWidget);
+    await tester.tap(find.text('重新授权'));
+    await tester.pumpAndSettle();
+    expect(find.text('退出并重新登录'), findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(find.text('已授权'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

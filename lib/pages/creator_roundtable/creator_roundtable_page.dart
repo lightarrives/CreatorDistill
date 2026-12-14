@@ -39,6 +39,8 @@ import 'package:zhiban_ui/zhiban_ui.dart';
 
 import 'services/douyin_creator_runtime.dart';
 import 'services/douyin_creator_service.dart';
+import 'services/douyin_login_transition.dart';
+import 'services/douyin_webview_environment.dart';
 import 'services/creator_subtitles.dart';
 import 'services/creator_expert_workflow.dart';
 import 'services/creator_graph_topics.dart';
@@ -148,7 +150,8 @@ String formatDouyinCookieHeader(Iterable<Cookie> cookies) {
     if (name.isEmpty ||
         value.isEmpty ||
         rawName.contains(RegExp(r'[=;\r\n]')) ||
-        rawValue.contains(RegExp(r'[\r\n]'))) {
+        rawValue.contains(RegExp(r'[;\r\n]')) ||
+        (isDouyinSessionName(name) && !isDouyinSessionValue(value))) {
       continue;
     }
     final exactHost = domain == 'www.douyin.com';
@@ -184,7 +187,7 @@ Future<String> _douyinLoginCookie() async {
     throw MissingPluginException('当前环境不支持内置抖音登录');
   }
   await _ensureMacOsCookieStoreReady();
-  final manager = CookieManager.instance();
+  final manager = await DouyinWebViewEnvironment.shared.cookies();
   final url = WebUri('https://www.douyin.com/');
   final first = formatDouyinCookieHeader(await manager.getCookies(url: url));
   if (first.isNotEmpty) return first;
@@ -8850,49 +8853,154 @@ class _DouyinAuthorizationDialog extends StatefulWidget {
 class _DouyinAuthorizationDialogState
     extends State<_DouyinAuthorizationDialog> {
   static final _home = WebUri('https://www.douyin.com/');
-  static final _identifier = RegExp(r'(?:^|;\s*)sessionid(?:_ss)?=([^;]+)');
-
-  late final Set<String> _previous = _identifiers(widget.priorSession);
+  late final _login = DouyinLoginTransition(widget.priorSession);
+  late bool _renew = widget.priorSession.isNotEmpty;
   var _step = _DouyinAuthorizationStep.introduction;
+  WebViewEnvironment? _environment;
+  bool _ready = false;
+  bool _confirming = false;
+  int _scanAttempt = 0;
   Timer? _poll;
   bool _checking = false;
   String? _error;
 
-  Set<String> _identifiers(String cookie) =>
-      _identifier.allMatches(cookie).map((match) => match.group(1)!).toSet();
-
-  bool _hasNewLogin(String cookie) =>
-      _identifiers(cookie).difference(_previous).isNotEmpty;
-
   void _showStep(_DouyinAuthorizationStep step) {
     _poll?.cancel();
+    _scanAttempt++;
     setState(() {
       _step = step;
       _error = null;
+      _ready = false;
+      _confirming = false;
+      if (step == _DouyinAuthorizationStep.scope) _renew = true;
     });
     if (step == _DouyinAuthorizationStep.scan) {
-      _poll = Timer.periodic(
-          const Duration(seconds: 2), (_) => unawaited(_checkScan()));
+      unawaited(_prepareScan(_scanAttempt));
     }
   }
 
+  Future<void> _prepareScan(int attempt) async {
+    try {
+      final profile = DouyinWebViewEnvironment.shared;
+      final environment = await profile.load();
+      if (!mounted || attempt != _scanAttempt) return;
+      await _login.prepare(
+        renew: _renew,
+        read: _douyinLoginCookie,
+        clear: () async {
+          if (mounted && attempt == _scanAttempt) await profile.clearLogin();
+        },
+      );
+      if (!mounted || attempt != _scanAttempt) return;
+      setState(() {
+        _environment = environment;
+        _ready = true;
+      });
+    } on DouyinWebViewException catch (error) {
+      if (!mounted || attempt != _scanAttempt) return;
+      setState(() => _error = error.message);
+    } catch (_) {
+      if (!mounted || attempt != _scanAttempt) return;
+      setState(() => _error = '无法重置应用内的抖音登录状态，请重试。');
+    }
+  }
+
+  void _startPolling() {
+    if (!mounted || _step != _DouyinAuthorizationStep.scan) return;
+    _poll?.cancel();
+    _poll = Timer.periodic(
+        const Duration(seconds: 2), (_) => unawaited(_checkScan()));
+  }
+
+  Widget _loginView() {
+    if (!_ready) {
+      return Center(
+        child: _error == null
+            ? const CircularProgressIndicator()
+            : TextButton(
+                onPressed: () => _showStep(_DouyinAuthorizationStep.scan),
+                child: const Text('重新加载'),
+              ),
+      );
+    }
+    return InAppWebView(
+      webViewEnvironment: _environment,
+      onWebViewCreated: (_) => _startPolling(),
+      initialUrlRequest: URLRequest(url: _home),
+      initialSettings: InAppWebViewSettings(
+          userAgent: DouyinCreatorService.userAgent,
+          useShouldOverrideUrlLoading: true,
+          mediaPlaybackRequiresUserGesture: true),
+      shouldOverrideUrlLoading: (_, action) async {
+        final uri = action.request.url;
+        final host = uri?.host ?? '';
+        return uri?.scheme == 'https' &&
+                (host == 'douyin.com' ||
+                    host.endsWith('.douyin.com') ||
+                    host.endsWith('.iesdouyin.com'))
+            ? NavigationActionPolicy.ALLOW
+            : NavigationActionPolicy.CANCEL;
+      },
+      onLoadStop: (controller, _) {
+        assert(() {
+          CreatorRoundtablePage.debugOnLoginPageLoaded?.call(controller);
+          return true;
+        }());
+        unawaited(_checkScan());
+      },
+    );
+  }
+
   Future<void> _checkScan() async {
-    if (_checking || _step != _DouyinAuthorizationStep.scan) return;
+    if (!mounted || !_ready || _checking ||
+        _step != _DouyinAuthorizationStep.scan) {
+      return;
+    }
+    final attempt = _scanAttempt;
     _checking = true;
     try {
       final cookie = await _douyinLoginCookie();
-      if (mounted &&
-          _step == _DouyinAuthorizationStep.scan &&
-          _hasNewLogin(cookie)) {
+      if (!mounted || attempt != _scanAttempt) return;
+      if (_login.observe(cookie, DateTime.now())) {
         _showStep(_DouyinAuthorizationStep.scope);
+      } else if (_error != null) {
+        setState(() => _error = null);
       }
     } on PlatformException {
-      if (mounted) setState(() => _error = '无法读取抖音登录状态，请稍后重试。');
+      if (!mounted || attempt != _scanAttempt) return;
+      _login.resetCandidate();
+      setState(() => _error = '无法读取抖音登录状态，请稍后重试。');
     } on MissingPluginException {
+      if (!mounted || attempt != _scanAttempt) return;
       _poll?.cancel();
-      if (mounted) setState(() => _error = '当前环境无法读取抖音登录状态。');
+      setState(() => _error = '当前环境无法读取抖音登录状态。');
     } finally {
       _checking = false;
+    }
+  }
+
+  Future<void> _confirmLogin() async {
+    if (_confirming) return;
+    final attempt = _scanAttempt;
+    setState(() => _confirming = true);
+    try {
+      final cookie = await _douyinLoginCookie();
+      if (!mounted || attempt != _scanAttempt) return;
+      if (!_login.matches(cookie)) {
+        _showStep(_DouyinAuthorizationStep.introduction);
+        setState(() {
+          _renew = cookie.isNotEmpty;
+          _error = '登录状态已变化，请重新登录后再确认。';
+        });
+        return;
+      }
+      _showStep(_DouyinAuthorizationStep.done);
+    } catch (_) {
+      if (!mounted || attempt != _scanAttempt) return;
+      setState(() {
+        _confirming = false;
+        _error = '无法确认抖音登录状态，请重试。';
+      });
     }
   }
 
@@ -8999,12 +9107,14 @@ class _DouyinAuthorizationDialogState
                         border: Border.all(color: RoundtablePalette.softLine),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Padding(
-                        padding:
-                            EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
                         child: Text(
-                          '请在抖音 App 扫码确认。登录状态仅保存在本机。',
-                          style: TextStyle(
+                          _renew
+                              ? '继续将退出本应用内的抖音账号，之后需要重新扫码登录。'
+                              : '请在抖音 App 扫码确认。登录状态仅保存在本机。',
+                          style: const TextStyle(
                             fontSize: 12.5,
                             color: RoundtablePalette.selectedInk,
                             height: 1.45,
@@ -9014,48 +9124,27 @@ class _DouyinAuthorizationDialogState
                     ),
                   ],
                 ),
-              _DouyinAuthorizationStep.scan => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('在手机抖音中确认登录', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 6),
-                    Text(_previous.isEmpty
-                        ? '在抖音网页选择登录，用手机抖音扫码并确认。'
-                        : '如网页仍显示已登录，请先在抖音网页退出，再用手机扫码登录。'),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: (MediaQuery.sizeOf(context).height * .58)
-                          .clamp(230.0, 540.0),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: InAppWebView(
-                          initialUrlRequest: URLRequest(url: _home),
-                          initialSettings: InAppWebViewSettings(
-                              userAgent: DouyinCreatorService.userAgent,
-                              useShouldOverrideUrlLoading: true,
-                              mediaPlaybackRequiresUserGesture: true),
-                          shouldOverrideUrlLoading: (_, action) async {
-                            final uri = action.request.url;
-                            final host = uri?.host ?? '';
-                            return uri?.scheme == 'https' &&
-                                    (host == 'douyin.com' ||
-                                        host.endsWith('.douyin.com') ||
-                                        host.endsWith('.iesdouyin.com'))
-                                ? NavigationActionPolicy.ALLOW
-                                : NavigationActionPolicy.CANCEL;
-                          },
-                          onLoadStop: (controller, _) {
-                            assert(() {
-                              CreatorRoundtablePage.debugOnLoginPageLoaded
-                                  ?.call(controller);
-                              return true;
-                            }());
-                            unawaited(_checkScan());
-                          },
+              _DouyinAuthorizationStep.scan => Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('在手机抖音中确认登录', style: theme.textTheme.titleSmall),
+                      const SizedBox(height: 6),
+                      const Text('在抖音网页选择登录，用手机抖音扫码并确认。'),
+                      const SizedBox(height: 8),
+                      Flexible(
+                        child: SizedBox(
+                          height: (MediaQuery.sizeOf(context).height * .58)
+                              .clamp(230.0, 540.0),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: _loginView(),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               _DouyinAuthorizationStep.scope => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -9135,19 +9224,20 @@ class _DouyinAuthorizationDialogState
                 if (scan || _step == _DouyinAuthorizationStep.scope)
                   TextButton(
                       style: roundtableCreatorActionStyle,
-                      onPressed: () => _showStep(
-                          _DouyinAuthorizationStep.values[_step.index - 1]),
-                      child: const Text('上一步')),
+                      onPressed: _confirming || (scan && !_ready && _error == null)
+                          ? null
+                          : () => _showStep(_DouyinAuthorizationStep.introduction),
+                      child: Text(scan ? '上一步' : '更换账号')),
                 if (_step == _DouyinAuthorizationStep.introduction)
                   FilledButton(
                       style: roundtableCreatorActionStyle,
                       onPressed: () => _showStep(_DouyinAuthorizationStep.scan),
-                      child: const Text('前往授权')),
+                      child: Text(_renew ? '退出并重新登录' : '前往授权')),
                 if (_step == _DouyinAuthorizationStep.scope)
                   FilledButton(
                       style: roundtableCreatorActionStyle,
-                      onPressed: () => _showStep(_DouyinAuthorizationStep.done),
-                      child: const Text('确认范围')),
+                      onPressed: _confirming ? null : _confirmLogin,
+                      child: Text(_confirming ? '正在确认…' : '确认范围')),
                 if (_step == _DouyinAuthorizationStep.done)
                   FilledButton(
                       style: roundtableCreatorActionStyle,
@@ -9169,7 +9259,6 @@ class _AddDouyinCreatorDialogState
   late final _link = TextEditingController(text: widget.initial);
   bool _limited = true;
   late final DouyinCreatorService _service;
-  final _home = WebUri('https://www.douyin.com/');
   bool _busy = false;
   bool _checkingCookie = true;
   bool _showAllPreviewWorks = false;
@@ -9203,10 +9292,12 @@ class _AddDouyinCreatorDialogState
       if (mounted) {
         setState(() => _cookie = cookie);
       }
+    } on DouyinWebViewException catch (error) {
+      _sessionReadFailed(error.message);
     } on MissingPluginException {
-      if (mounted) setState(() => _error = '当前环境无法读取抖音登录状态。');
+      _sessionReadFailed('当前环境无法读取抖音登录状态。');
     } on PlatformException {
-      if (mounted) setState(() => _error = '无法读取应用内抖音登录状态。');
+      _sessionReadFailed('无法读取应用内抖音登录状态。');
     } finally {
       if (mounted && _checkingCookie) {
         setState(() => _checkingCookie = false);
@@ -9214,31 +9305,40 @@ class _AddDouyinCreatorDialogState
     }
   }
 
+  void _sessionReadFailed(String message) {
+    if (!mounted) return;
+    setState(() {
+      _cookie = '';
+      _error = message;
+    });
+  }
+
   Future<void> _disconnectChannel() async {
-    final manager = CookieManager.instance();
+    if (_checkingCookie || _busy) return;
+    setState(() {
+      _checkingCookie = true;
+      _error = null;
+    });
     try {
-      final cookies = await manager.getCookies(url: _home);
-      for (final cookie in cookies) {
-        final domain = (cookie.domain ?? '').replaceFirst(RegExp(r'^\.'), '');
-        if (domain == 'douyin.com' || domain.endsWith('.douyin.com')) {
-          await manager.deleteCookie(
-              url: _home,
-              name: cookie.name,
-              domain: cookie.domain,
-              path: cookie.path ?? '/');
-        }
-      }
+      await DouyinWebViewEnvironment.shared.clearLogin();
+      if (!mounted) return;
       await _readCookies();
       if (mounted && _cookie.isNotEmpty) {
         setState(() => _error = '仍可读取抖音登录状态，请关闭授权页后重试。');
       }
     } catch (_) {
-      if (mounted) setState(() => _error = '无法断开抖音，请稍后重试。');
+      if (mounted) {
+        setState(() {
+          _checkingCookie = false;
+          _error = '无法断开抖音，请稍后重试。';
+        });
+      }
     }
   }
 
   Future<bool> _authorize({required bool renew}) async {
     final prior = renew ? _cookie : '';
+    if (_error != null) setState(() => _error = null);
     final connected = await showRoundtableDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -9266,7 +9366,7 @@ class _AddDouyinCreatorDialogState
     try {
       final link = DouyinCreatorService.normalizeLink(_link.text);
       if (refreshSession) await _readCookies();
-      if (!mounted) return;
+      if (!mounted || (Platform.isWindows && _error != null)) return;
       if (_cookie.isEmpty) {
         await _authorizeForRead(renew: false);
         if (!mounted || !widget.studio || _cookie.isEmpty || _error != null) {
