@@ -457,6 +457,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     }
     _lifecycle?.dispose();
     _videoInput.dispose();
+    _creatorDraft.dispose();
     _analysis?.dispose();
     for (final reader in _updateReaders) {
       reader.close();
@@ -604,7 +605,16 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   }
 
   Future<void> _addCreator(
-      LocalWorkspaceStore store, String? selectedModel) async {
+      LocalWorkspaceStore store, String? selectedModel,
+      {bool fromWelcome = false}) async {
+    if (fromWelcome) {
+      try {
+        DouyinCreatorService.normalizeLink(_creatorDraft.text);
+      } on DouyinCreatorException catch (error) {
+        _showNotice(error.message);
+        return;
+      }
+    }
     final hasModel = await _hasConfiguredModel(selectedModel);
     if (!mounted) return;
     if (widget.compactHeader) {
@@ -615,16 +625,17 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
               distill: true,
               store: store,
               studio: true,
-              initial: _creatorDraft,
+              initial: _creatorDraft.text,
+              fromWelcome: fromWelcome,
               modelReady: hasModel,
-              onDraft: (v) => _creatorDraft = v));
+              onDraft: (v) => _creatorDraft.text = v));
       if (result == null || !mounted) return;
       if (result['video'] == true) {
-        if (_creatorDraft.trim().isNotEmpty &&
-            !_creatorDraft.contains('/user/')) {
+        if (_creatorDraft.text.trim().isNotEmpty &&
+            !_creatorDraft.text.contains('/user/')) {
           _videoInput.text = [
             if (_videoInput.text.isNotEmpty) _videoInput.text,
-            _creatorDraft
+            _creatorDraft.text
           ].join('\n');
         }
         _navigate(3);
@@ -634,7 +645,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         _openDistillSettings();
         return;
       }
-      _creatorDraft = '';
+      _creatorDraft.clear();
       return _importPreview(store, selectedModel, result);
     }
     final hasChannel = await _isDouyinChannelConnected();
@@ -830,7 +841,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     return _importPreview(store, selectedModel, result);
   }
 
-  String _creatorDraft = '';
+  final _creatorDraft = TextEditingController();
   Future<void> _importPreview(LocalWorkspaceStore store, String? selectedModel,
       Map<String, dynamic> result) async {
     final author = result['author'] as Map<String, dynamic>;
@@ -7581,12 +7592,21 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           return const Center(child: CupertinoActivityIndicator());
         }
         final experts = state.requireData;
+        final showWelcome =
+            widget.compactHeader && scopedCreator == null && creators.isEmpty;
         final available = {
           for (final e in experts)
             if (readKnowledge(e).isNotEmpty) e['creator_id'] ?? e['id']
         };
         final missing = creators.where((c) => !available.contains(c['id'])).toList();
         final processing = missing.where(_syncActive).toList();
+        final showProcessing = widget.compactHeader &&
+            scopedCreator == null &&
+            available.isEmpty &&
+            processing.isNotEmpty;
+        final emptyHint = showProcessing
+            ? '知识整理完成后，即可生成资产'
+            : showWelcome ? '完成蒸馏后，可生成以下资产' : null;
         Future<void> inspect(LocalRow creator) async {
           if (!_syncActive(creator)) {
             _openCreatorWorks(creator);
@@ -7682,7 +7702,13 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                             experts: experts,
                             onOpenWork: openWork))
                   ]))),
-          empty: Center(
+          empty: emptyHint != null
+              ? _KnowledgeEmptyState(
+                  processing: processing.length,
+                  available: available.length,
+                  onAction: resolve,
+                )
+              : Center(
               child: SingleChildScrollView(
                   child: Column(children: [
             const Text('知识图谱',
@@ -7719,6 +7745,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                 )),
           ]))),
           workbench: (sources, range, limited) => _KnowledgeBench(
+              emptyHint: emptyHint,
               prerequisite: prerequisite,
               action: action,
               resolve: resolve,
@@ -8779,6 +8806,7 @@ class _SyncCreatorDialogState extends ConsumerState<_SyncCreatorDialog> {
 class _AddDouyinCreatorDialog extends ConsumerStatefulWidget {
   const _AddDouyinCreatorDialog(
       {this.studio = false,
+      this.fromWelcome = false,
       this.initial = '',
       this.modelReady = true,
       this.onDraft,
@@ -8787,6 +8815,7 @@ class _AddDouyinCreatorDialog extends ConsumerStatefulWidget {
       this.distill = false,
       this.store});
   final bool studio, modelReady;
+  final bool fromWelcome;
   final String initial;
   final ValueChanged<String>? onDraft;
   final bool channelOnly;
@@ -9158,7 +9187,14 @@ class _AddDouyinCreatorDialogState
   void initState() {
     super.initState();
     _service = ref.read(creatorDouyinAdapterProvider)();
-    unawaited(_readCookies());
+    unawaited(_initializeSession());
+  }
+
+  Future<void> _initializeSession() async {
+    await _readCookies();
+    if (mounted && widget.fromWelcome && _cookie.isNotEmpty) {
+      await _read(refreshSession: false);
+    }
   }
 
   Future<void> _readCookies() async {
@@ -9217,7 +9253,7 @@ class _AddDouyinCreatorDialogState
     return true;
   }
 
-  Future<void> _read() async {
+  Future<void> _read({bool refreshSession = true}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -9229,7 +9265,7 @@ class _AddDouyinCreatorDialogState
     });
     try {
       final link = DouyinCreatorService.normalizeLink(_link.text);
-      await _readCookies();
+      if (refreshSession) await _readCookies();
       if (!mounted) return;
       if (_cookie.isEmpty) {
         await _authorizeForRead(renew: false);

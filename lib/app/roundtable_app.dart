@@ -34,6 +34,7 @@ class _RoundtableAppState extends State<RoundtableApp> {
                 if (PlatformUtils.isWindows)
                   const WindowsTitleBar(
                     backgroundColor: RoundtablePalette.canvas,
+                    brightness: Brightness.dark,
                   ),
                 const Expanded(
                   child: SafeArea(

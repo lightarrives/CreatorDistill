@@ -50,15 +50,23 @@ class RoundtableMediaStorage {
         .split(RegExp(r'[/\\]+'))
         .where((s) => s.isNotEmpty)
         .toList();
-    if (segments.isNotEmpty && segments.last == 'creator-assets') {
+    if (segments.isNotEmpty &&
+        (Platform.isWindows ? segments.last.toLowerCase() : segments.last) ==
+            'creator-assets') {
       return normalized;
     }
-    return '$normalized${Platform.pathSeparator}creator-assets';
+    final separator = normalized.endsWith(Platform.pathSeparator)
+        ? ''
+        : Platform.pathSeparator;
+    return '$normalized${separator}creator-assets';
   }
 
   static String normalizePath(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty || trimmed == '/') return trimmed;
+    final trimmed = Platform.isWindows ? raw.trim().replaceAll('/', '\\') : raw.trim();
+    if (trimmed == Platform.pathSeparator) return trimmed;
+    if (Platform.isWindows && RegExp(r'^[a-zA-Z]:\\+$').hasMatch(trimmed)) {
+      return trimmed.substring(0, 3);
+    }
     return trimmed.replaceFirst(RegExp(r'[/\\]+$'), '');
   }
 }
@@ -522,8 +530,8 @@ class RoundtableMediaStorageNotifier
           : File(normalized);
       if (entity.existsSync()) {
         return RoundtableMediaStorage.normalizePath(
-          entity.resolveSymbolicLinksSync().replaceAll('\\', '/'),
-        );
+          entity.resolveSymbolicLinksSync(),
+        ).replaceAll('\\', '/');
       }
     } on FileSystemException {
       // Fall back to lexical normalization when path does not exist yet.

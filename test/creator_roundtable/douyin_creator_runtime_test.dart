@@ -8,6 +8,10 @@ import 'package:creator_distill/pages/creator_roundtable/services/creator_runtim
 import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_runtime.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_service.dart';
 
+// Widget tests install an HTTP 400 stub. Only the opt-in installation test
+// should download the real components.
+class _RuntimeHttpOverrides extends HttpOverrides {}
+
 void main() {
   testWidgets('抖音读取串行，429 后退避并可取消等待中的任务', (tester) async {
     final queue = DouyinReadQueue(now: tester.binding.clock.now);
@@ -117,16 +121,19 @@ void main() {
     final adapter = await File('assets/tools/douyin_creator.py').readAsString();
     final progress = <String>[];
     void record(DouyinReadStep step, String message) => progress.add(message);
-    final results = await Future.wait([
-      DouyinCreatorRuntime(supportDirectory: directory)
-          .prepare(adapter, record),
-      DouyinCreatorRuntime(supportDirectory: directory)
-          .prepare(adapter, record),
-    ]);
+    final results = await HttpOverrides.runWithHttpOverrides(
+      () => Future.wait([
+        DouyinCreatorRuntime(supportDirectory: directory)
+            .prepare(adapter, record),
+        DouyinCreatorRuntime(supportDirectory: directory)
+            .prepare(adapter, record),
+      ]),
+      _RuntimeHttpOverrides(),
+    );
     final runtime = results.first;
     expect(results.last, runtime);
     expect(runtime.python, startsWith(directory.path));
-    expect(progress.where((status) => status == '正在安装抖音解析依赖…'), hasLength(1));
+    expect(progress.where((status) => status == '正在解析并安装抖音解析依赖…'), hasLength(1));
     expect(progress.any((status) => status.startsWith('正在下载安装工具')), isTrue);
 
     final process = await Process.start(

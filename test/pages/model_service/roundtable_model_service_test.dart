@@ -604,14 +604,27 @@ void main() {
     expect(find.text('蜂桥 · 聚合网关'), findsOneWidget);
   });
 
+  test('Windows 媒体目录兼容历史混合分隔符、盘符根目录和已有资产目录', () {
+    const defaultPath = r'C:\博主\creator-assets';
+    expect(RoundtableMediaStorage.normalizePath('C:/博主/creator-assets/'),
+        defaultPath);
+    expect(RoundtableMediaStorage.normalizePath('D:/'), 'D:\\');
+    expect(RoundtableMediaStorage.resolveCustomStoragePath('D:/', defaultPath),
+        r'D:\creator-assets');
+    expect(
+        RoundtableMediaStorage.resolveCustomStoragePath(
+            r'\\server\媒体/Creator-Assets', defaultPath),
+        r'\\server\媒体\Creator-Assets');
+  }, skip: !Platform.isWindows);
+
   testWidgets('博主圆桌配置支持查看默认媒体存储位置、修改自定义目录与恢复默认', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     final root = Directory.systemTemp.createTempSync('roundtable-media-cfg-');
     addTearDown(() => root.deleteSync(recursive: true));
-    final defaultDir = Directory('${root.path}/default-assets')..createSync();
-    final customDir = Directory('${root.path}/custom-media')..createSync();
+    final defaultDir = Directory.fromUri(root.uri.resolve('default-assets'))..createSync();
+    final customDir = Directory.fromUri(root.uri.resolve('custom-media'))..createSync();
 
     await tester.pumpWidget(
       ProviderScope(
@@ -655,7 +668,7 @@ void main() {
         .tap(find.byKey(const ValueKey('roundtable-media-storage-pick')));
     await tester.pumpAndSettle();
 
-    final expectedCustomPath = '${customDir.path}/creator-assets';
+    final expectedCustomPath = customDir.uri.resolve('creator-assets').toFilePath();
     expect(find.text('已自定义'), findsOneWidget);
     expect(find.text(expectedCustomPath), findsOneWidget);
     expect(find.byKey(const ValueKey('roundtable-media-storage-reset')),
@@ -688,8 +701,8 @@ void main() {
 
     final root = Directory.systemTemp.createTempSync('roundtable-media-mig-');
     addTearDown(() => root.deleteSync(recursive: true));
-    final defaultDir = Directory('${root.path}/default-assets')..createSync();
-    final customDir = Directory('${root.path}/custom-media')..createSync();
+    final defaultDir = Directory.fromUri(root.uri.resolve('default-assets'))..createSync();
+    final customDir = Directory.fromUri(root.uri.resolve('custom-media'))..createSync();
 
     // Seed old media & portrait files in defaultDir, plus an unrelated user folder.
     final oldVideo = File('${defaultDir.path}/media/demo.mp4')
@@ -746,7 +759,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final expectedCustomPath = '${customDir.path}/creator-assets';
+    final expectedCustomPath = customDir.uri.resolve('creator-assets').toFilePath();
     expect(find.text('已自定义'), findsOneWidget);
     expect(find.text(expectedCustomPath), findsOneWidget);
     expect(oldVideo.existsSync(), isFalse);

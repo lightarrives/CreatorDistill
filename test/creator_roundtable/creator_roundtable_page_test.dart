@@ -1075,6 +1075,80 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('首次入席直接输入链接，切换页面和取消登录保留草稿', (tester) async {
+    await open(tester, const Size(900, 620),
+        standalone: true, douyinSession: '');
+    final input = find.byKey(const ValueKey('roundtable-welcome-link'));
+    expect(find.text('邀请第一位博主入席'), findsOneWidget);
+    expect(find.textContaining('初次使用'), findsNothing);
+    expect(find.widgetWithText(TextButton, '视频解析'), findsOneWidget);
+    expect(find.textContaining('去视频解析'), findsNothing);
+    await tester.tap(find.text('添加博主'));
+    await tester.pumpAndSettle();
+    expect(find.text('请粘贴一条抖音作品链接或分享文本。'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    const link = 'https://v.douyin.com/ABCD/';
+    await tester.enterText(input, link);
+    await tester.tap(find.text('知识资产'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('博主圆桌'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, link);
+    await tester.tap(find.text('添加博主'));
+    await tester.pumpAndSettle();
+    final draft = find.byKey(const ValueKey('roundtable-add-link'));
+    expect(tester.widget<TextField>(draft).controller!.text, link);
+    expect(find.text('登录抖音并继续'), findsOneWidget);
+    expect(find.textContaining('去视频解析'), findsOneWidget);
+    const edited = 'https://v.douyin.com/EFGH/';
+    await tester.enterText(draft, edited);
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.close));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, edited);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首次入席前可从顶栏打开视频解析并返回圆桌', (tester) async {
+    await open(tester, const Size(1066, 744),
+        standalone: true, mediaDirectory: () async => cache);
+    for (final label in ['博主圆桌', '知识资产', '视频解析']) {
+      final tab =
+          tester.widget<TextButton>(find.widgetWithText(TextButton, label));
+      expect(tab.style?.shape?.resolve({}), isA<StadiumBorder>());
+    }
+    await tester.tap(find.text('视频解析'));
+    for (var i = 0; i < 20 && find.text('解析记录').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('解析记录'), findsOneWidget);
+    expect(find.text('开始解析'), findsOneWidget);
+    await tester.tap(find.text('博主圆桌'));
+    await tester.pumpAndSettle();
+    expect(find.text('邀请第一位博主入席'), findsOneWidget);
+    expect(find.text('视频解析'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首次入席已登录时按回车直接识别，确认之前不导入', (tester) async {
+    final adapter = _ImportAdapter()..reads = 1;
+    await open(tester, const Size(1080, 800),
+        standalone: true,
+        douyinSession: 'sessionid=abc',
+        adapter: () => adapter);
+    await tester.enterText(
+        find.byKey(const ValueKey('roundtable-welcome-link')),
+        '分享作品 https://v.douyin.com/QSOW49trZuA/');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(adapter.reads, 2);
+    expect(find.text('确认添加'), findsOneWidget);
+    expect(find.text('单条导入博主'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('顶栏余额与充值分开，点击充值直接前往蜂桥，窄窗不遮挡导航', (tester) async {
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -1212,7 +1286,10 @@ void main() {
       expect(find.descendant(of: entry, matching: find.text('请先添加一位博主')),
           findsOneWidget);
     }
-    await tester.tap(find.byTooltip('关闭'));
+    await tester.tap(find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byTooltip('关闭'),
+    ));
     await tester.pumpAndSettle();
     expect(find.text('使用指南'), findsNothing);
     expect(find.byKey(const ValueKey('roundtable-scene')), findsOneWidget);
@@ -1509,7 +1586,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('作品同步面板关闭不暂停，重开后能暂停并从归档断点继续', (tester) async {
+  Future<(_ProfileImportStore, List<_WaitingArchiveAdapter>)> openPausedSync(
+      WidgetTester tester) async {
     final store = _ProfileImportStore();
     store.creators.add({
       'id': 'a',
@@ -1553,6 +1631,58 @@ void main() {
     await _openCreatorPanel(tester);
     await tester.tap(find.widgetWithText(ListTile, '进度样本'));
     await tester.pumpAndSettle();
+    return (store, requests);
+  }
+
+  testWidgets('知识资产处理状态只显示一个进度入口，暂停后恢复原有状态', (tester) async {
+    final (store, requests) = await openPausedSync(tester);
+    await tester.tap(find.byKey(const ValueKey('library-sync')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续同步'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('关闭面板'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    if (_creatorPanel.evaluate().isNotEmpty) {
+      await tester.tapAt(const Offset(80, 230));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    await tester.tap(find.text('知识资产'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在构建知识图谱'), findsOneWidget);
+    expect(find.text('1 位博主处理中'), findsOneWidget);
+    expect(find.text('0 位可用'), findsOneWidget);
+    expect(find.text('查看同步进度'), findsOneWidget);
+    expect(find.text('知识整理完成后，即可生成资产'), findsOneWidget);
+    expect(find.text('暂无知识图谱'), findsNothing);
+    expect(tester.getRect(find.text('收起')).right, greaterThan(820));
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+    expect(find.text('展开'), findsOneWidget);
+    await tester.tap(find.text('查看同步进度'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('sync-progress')), findsOneWidget);
+    await tester.tap(find.text('暂停同步'));
+    await tester.pumpAndSettle();
+    expect(store.importJobs['a']!['status'], 'paused');
+    requests.lastWhere((a) => a.requested.isCompleted).detail.completeError(
+        const DouyinCreatorException('测试结束'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭面板'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在构建知识图谱'), findsNothing);
+    expect(find.text('知识整理完成后，即可生成资产'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('作品同步面板关闭不暂停，重开后能暂停并从归档断点继续', (tester) async {
+    final (store, requests) = await openPausedSync(tester);
     final entry = find.byKey(const ValueKey('library-sync'));
     final panel = find.byKey(const ValueKey('sync-progress'));
     await tester.tap(entry);
@@ -2226,8 +2356,7 @@ void main() {
     });
     final root = Directory.systemTemp.createTempSync('roundtable-auto-seat-');
     addTearDown(() => root.delete(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _RoundtablePortraitFixture(png);
     final store = _DistillableImportStore();
     final adapter =
@@ -3277,6 +3406,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('知识资产空状态保留单个添加入口，工作台右侧可收起展开', (tester) async {
+    await open(tester, const Size(1066, 744),
+        standalone: true, douyinSession: '');
+    await tester.tap(find.text('知识资产'));
+    await tester.pumpAndSettle();
+    expect(find.text('创建你的知识图谱'), findsOneWidget);
+    expect(find.text('暂无知识图谱'), findsNothing);
+    expect(find.text('添加博主'), findsOneWidget);
+    expect(find.text('完成蒸馏后，可生成以下资产'), findsOneWidget);
+    final generate = find.byKey(const ValueKey('creator-generate-ebook'));
+    expect(tester.widget<OutlinedButton>(generate).onPressed, isNull);
+    for (final size in [const Size(1066, 744), const Size(840, 600)]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('收起')).right, greaterThan(size.width - 80));
+      expect(tester.getRect(find.text('添加博主')).bottom,
+          lessThan(tester.getRect(find.text('资产工作台')).top));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+    expect(generate, findsNothing);
+    await tester.tap(find.text('展开'));
+    await tester.pumpAndSettle();
+    expect(generate, findsOneWidget);
+    await tester.tap(find.text('添加博主'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('roundtable-add-link')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('每栏仅显示最近两条，抽屉支持类型切换和标题搜索', (tester) async {
     await open(tester, const Size(900, 680), standalone: true, assets: [
       for (int i = 0; i < 3; i++)
@@ -3720,8 +3880,7 @@ void main() {
     ];
     final root = Directory.systemTemp.createTempSync('roundtable-seat-save-');
     addTearDown(() => root.deleteSync(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _RoundtablePortraitFixture(png, allReady: true);
     await open(
       tester,
@@ -3772,8 +3931,7 @@ void main() {
     final root =
         Directory.systemTemp.createTempSync('roundtable-seat-parallel-');
     addTearDown(() => root.deleteSync(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _ParallelSeatPortraitFixture(png);
     await open(
       tester,
@@ -3824,8 +3982,7 @@ void main() {
     final root =
         Directory.systemTemp.createTempSync('roundtable-seat-backfill-');
     addTearDown(() => root.delete(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _RoundtablePortraitFixture(png);
     Future<void> openPage() => open(
           tester,
@@ -3867,8 +4024,7 @@ void main() {
     ];
     final root = Directory.systemTemp.createTempSync('roundtable-portrait-ui-');
     addTearDown(() => root.delete(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _RoundtablePortraitFixture(png);
     Future<void> openPage() => open(
           tester,
@@ -3955,8 +4111,7 @@ void main() {
     ];
     final root = Directory.systemTemp.createTempSync('roundtable-seat-order-');
     addTearDown(() => root.deleteSync(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _RoundtablePortraitFixture(png, allReady: true);
     const size = Size(880, 760);
     await open(
@@ -4010,8 +4165,7 @@ void main() {
   testWidgets('配置默认圆桌形象模型后，自动生成优先使用所选图片模型', (tester) async {
     final root = Directory.systemTemp.createTempSync('roundtable-default-p-');
     addTearDown(() => root.deleteSync(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _RoundtablePortraitFixture(png);
     SharedPreferences.setMockInitialValues({
       'creator_roundtable.display_seats.v1': ['a'],
@@ -4526,8 +4680,7 @@ void main() {
     final root =
         Directory.systemTemp.createTempSync('roundtable-portrait-step-');
     addTearDown(() => root.delete(recursive: true));
-    final png = File('assets/images/creator_roundtable_douyin.png')
-        .copySync('${root.path}/portrait.png');
+    final png = File('assets/images/creator_roundtable_douyin.png');
     final portraits = _RoundtablePortraitFixture(png);
     final credentials = _ParallelPortraitCredentials();
     final adapter = _ImportAdapter(

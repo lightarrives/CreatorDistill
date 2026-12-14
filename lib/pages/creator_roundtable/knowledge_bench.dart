@@ -90,8 +90,92 @@ Future<T?> _studioDrawer<T>(BuildContext context, Widget child) => showGeneralDi
       ),
     );
 
+class _KnowledgeEmptyState extends StatelessWidget {
+  const _KnowledgeEmptyState({
+    required this.processing,
+    required this.available,
+    required this.onAction,
+  });
+
+  final int processing, available;
+  final VoidCallback onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final syncing = processing > 0;
+    return LayoutBuilder(builder: (context, box) {
+      final scale = math.min(box.maxWidth / 1080, box.maxHeight / 480).clamp(.8, 1.1);
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Image.asset(
+              ClientAssets.path(syncing
+                  ? 'assets/images/knowledge_processing.png'
+                  : 'assets/images/knowledge_empty.png'),
+              width: 620 * scale,
+              height: 208 * scale,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+              excludeFromSemantics: true,
+            ),
+            SizedBox(height: 6 * scale),
+            Text(syncing ? '正在构建知识图谱' : '创建你的知识图谱',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 26 * scale,
+                    height: 1.35,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: .6,
+                    color: Colors.white)),
+            SizedBox(height: 8 * scale),
+            if (syncing)
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.circle, size: 10, color: RoundtablePalette.accent),
+                  const SizedBox(width: 9),
+                  Text('$processing 位博主处理中',
+                      style: const TextStyle(fontSize: 15, height: 1.5,
+                          color: RoundtablePalette.accent, fontWeight: FontWeight.w600)),
+                  const SizedBox(
+                      height: 15, child: VerticalDivider(width: 44, color: Colors.white38)),
+                  Text('$available 位可用',
+                      style: const TextStyle(fontSize: 15, height: 1.5,
+                          color: RoundtablePalette.secondary)),
+                ]),
+              )
+            else
+              const Text('蒸馏博主作品后，主题和关联作品将在这里呈现。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15, height: 1.5, color: RoundtablePalette.secondary)),
+            SizedBox(height: 24 * scale),
+            FilledButton.icon(
+              onPressed: onAction,
+              style: FilledButton.styleFrom(
+                minimumSize: Size(syncing ? 190 : 160, 44),
+                backgroundColor: RoundtablePalette.accent,
+                foregroundColor: const Color(0xff062923),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+              iconAlignment: syncing ? IconAlignment.end : IconAlignment.start,
+              icon: syncing
+                  ? const Icon(Icons.arrow_forward_rounded, size: 20)
+                  : const Icon(Icons.add, size: 22),
+              label: Text(syncing ? '查看同步进度' : '添加博主'),
+            ),
+          ]),
+        ),
+      );
+    });
+  }
+}
+
 class _KnowledgeBench extends StatefulWidget {
   const _KnowledgeBench({
+    required this.emptyHint,
     required this.experts,
     required this.prerequisite,
     required this.action,
@@ -103,6 +187,7 @@ class _KnowledgeBench extends StatefulWidget {
     required this.onOpen,
     required this.running,
   });
+  final String? emptyHint;
   final List<LocalRow> experts;
   final String? prerequisite;
   final String action;
@@ -147,8 +232,13 @@ class _KnowledgeBenchState extends State<_KnowledgeBench> {
           final small = box.maxWidth < 780;
           final low = MediaQuery.sizeOf(context).height < 550;
           final space = compact ? 10.0 : 16.0;
-          return ColoredBox(
-            color: const Color(0xff15161a),
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xff15161a),
+              border: widget.emptyHint != null
+                  ? const Border(top: BorderSide(color: Colors.white24))
+                  : null,
+            ),
             child: Padding(
               padding:
                   EdgeInsets.fromLTRB(compact ? 12 : 28, 0, compact ? 12 : 28, folded ? 0 : space),
@@ -164,9 +254,17 @@ class _KnowledgeBenchState extends State<_KnowledgeBench> {
                           style:
                               TextStyle(fontSize: compact ? 15 : 17, fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(width: 12),
-                        const SizedBox(height: 16, child: VerticalDivider(color: Colors.white24)),
-                        if (widget.prerequisite != null) ...[
+                        if (widget.emptyHint == null) ...[
+                          const SizedBox(width: 12),
+                          const SizedBox(height: 16, child: VerticalDivider(color: Colors.white24)),
+                        ],
+                        if (widget.emptyHint != null) ...[
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: Text(widget.emptyHint!,
+                                maxLines: 1, overflow: TextOverflow.ellipsis, style: _caption),
+                          ),
+                        ] else if (widget.prerequisite != null) ...[
                           const SizedBox(width: 8),
                           Flexible(child: Text(widget.prerequisite!,
                             maxLines: 1, overflow: TextOverflow.ellipsis, style: _caption)),
@@ -205,9 +303,13 @@ class _KnowledgeBenchState extends State<_KnowledgeBench> {
                           ),
                         ),
                         ],
-                        if (widget.prerequisite == null) const Spacer(),
+                        if (widget.emptyHint == null && widget.prerequisite == null) const Spacer(),
                         TextButton(
-                          style: TextButton.styleFrom(side: BorderSide.none),
+                          style: TextButton.styleFrom(
+                            side: BorderSide.none,
+                            backgroundColor: widget.emptyHint != null ? Colors.transparent : null,
+                            padding: widget.emptyHint != null ? const EdgeInsets.only(left: 12) : null,
+                          ),
                           onPressed: () => setState(() => folded = !folded),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,

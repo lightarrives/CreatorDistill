@@ -253,23 +253,40 @@ class CreatorMediaTranscriber {
         throw const CreatorWorkflowException('没有可读取的音轨，或本机无法解码此文件。');
       }
       progress('正在本机转写语音…');
+      // The Windows CLI reads narrow argv. Keep filenames relative when a
+      // profile or model directory contains characters outside ASCII.
+      var modelArgument = File(model).absolute.path;
+      String? workingDirectory;
+      final nonAscii = RegExp(r'[^\x00-\x7f]');
+      if (Platform.isWindows && nonAscii.hasMatch(directory.path)) {
+        workingDirectory = directory.path;
+        if (nonAscii.hasMatch(modelArgument)) {
+          await File(model).copy('${directory.path}/model.bin');
+          modelArgument = 'model.bin';
+        }
+      } else if (Platform.isWindows && nonAscii.hasMatch(modelArgument)) {
+        workingDirectory = File(model).absolute.parent.path;
+        modelArgument = File(model).uri.pathSegments.last;
+      }
+      final relativeAudio = workingDirectory == directory.path;
       Future<List<CreatorSubtitle>> recognize({required bool withHint}) async {
         if (await subtitles.exists()) await subtitles.delete();
         final code = await _run(
             whisper,
             [
               '-m',
-              File(model).absolute.path,
+              modelArgument,
               '-f',
-              audio,
+              relativeAudio ? 'speech.wav' : audio,
               '-l',
               'auto',
               if (withHint) ...['--prompt', '以下是普通话的句子，请使用简体中文输出。'],
               '-osrt',
               '-of',
-              base,
+              relativeAudio ? 'speech' : base,
             ],
-            const Duration(minutes: 30));
+            const Duration(minutes: 30),
+            workingDirectory: workingDirectory);
         if (code != 0 || !await subtitles.exists()) {
           throw const CreatorWorkflowException('本机语音转写失败，请检查模型文件及本机组件。');
         }
@@ -296,11 +313,13 @@ class CreatorMediaTranscriber {
   }
 
   Future<int> _run(
-      String executable, List<String> arguments, Duration timeout) async {
+      String executable, List<String> arguments, Duration timeout,
+      {String? workingDirectory}) async {
     if (_disposed) throw const CreatorWorkflowException('已取消本机转写。');
     final Process process;
     try {
-      process = await Process.start(executable, arguments, runInShell: false);
+      process = await Process.start(executable, arguments,
+          workingDirectory: workingDirectory, runInShell: false);
     } on ProcessException {
       throw const CreatorWorkflowException('无法启动本机转写组件，可重试或导入字幕。');
     }

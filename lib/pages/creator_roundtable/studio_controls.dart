@@ -160,6 +160,122 @@ class _StudioGuide extends StatelessWidget {
   }
 }
 
+class _StudioWelcome extends StatelessWidget {
+  const _StudioWelcome({required this.controller, required this.onSubmit});
+
+  final TextEditingController controller;
+  final VoidCallback onSubmit;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, bounds) {
+      final scale = math
+          .min(bounds.maxWidth / 1080, bounds.maxHeight / 680)
+          .clamp(.85, 1.3);
+      return DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0, -.49),
+            radius: .49,
+            colors: [Color(0xe2071221), Color(0xa3071121), Color(0x00071121)],
+            stops: [0, .57, 1],
+          ),
+        ),
+        child: Align(
+          alignment: const Alignment(0, -.54),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: 568 * scale,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text('邀请第一位博主入席',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 34 * scale,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 2,
+                          height: 1.3)),
+                  SizedBox(height: 9 * scale),
+                  Text('从一条抖音链接开始，把博主的作品变成可以对话的知识。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: const Color(0xffd6dfe9),
+                          shadows: const [Shadow(blurRadius: 5)],
+                          fontSize: 15 * scale,
+                          letterSpacing: .6,
+                          height: 1.5)),
+                  SizedBox(height: 27 * scale),
+                  Container(
+                    padding: EdgeInsets.all(7 * scale),
+                    decoration: BoxDecoration(
+                      color: const Color(0xea111c2b),
+                      border: Border.all(color: Colors.white38),
+                      borderRadius: BorderRadius.circular(16 * scale),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black26, blurRadius: 20),
+                      ],
+                    ),
+                    child: Row(children: [
+                      SizedBox(width: 11 * scale),
+                      Icon(CupertinoIcons.link,
+                          size: 21 * scale, color: Colors.white70),
+                      SizedBox(width: 13 * scale),
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('roundtable-welcome-link'),
+                          controller: controller,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => onSubmit(),
+                          style: TextStyle(
+                              color: Colors.white, fontSize: 15 * scale),
+                          decoration: InputDecoration(
+                              isCollapsed: true,
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              hintText: '粘贴抖音主页或作品链接',
+                              hintStyle: TextStyle(
+                                  fontSize: 15 * scale, color: Colors.white70)),
+                        ),
+                      ),
+                      SizedBox(width: 10 * scale),
+                      FilledButton.icon(
+                        onPressed: onSubmit,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _mint,
+                          foregroundColor: const Color(0xff071c1c),
+                          minimumSize: Size(128 * scale, 43 * scale),
+                          padding: EdgeInsets.symmetric(horizontal: 16 * scale),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11 * scale)),
+                          textStyle: Theme.of(context)
+                              .textTheme
+                              .labelLarge
+                              ?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15 * scale),
+                        ),
+                        iconAlignment: IconAlignment.end,
+                        icon:
+                            Icon(Icons.arrow_forward_rounded, size: 20 * scale),
+                        label: const Text('添加博主'),
+                      ),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+}
+
 extension _DesktopStudio on _CreatorRoundtablePageState {
   void _navigate(int tab) => _redraw(() {
         _tab = tab;
@@ -315,29 +431,34 @@ extension _DesktopStudio on _CreatorRoundtablePageState {
 
   List<Widget> _studioActions(List<LocalRow> creators,
       LocalWorkspaceStore store, String? model, Map<int, LocalRow> seats) {
-    final empty = creators.isEmpty;
+    if (creators.isEmpty) {
+      return [
+        Positioned.fill(
+            child: _StudioWelcome(
+                controller: _creatorDraft,
+                onSubmit: () => _addCreator(store, model, fromWelcome: true))),
+      ];
+    }
     void add() => unawaited(_addCreator(store, model));
     return [
-      if (!empty) ...[
-        Positioned(
-            left: 22,
-            top: 20,
-            child: _pill(
-                Icons.chair_outlined,
-                '调整席位  ${seats.length} / $creatorRoundtableMaxSeats',
-                () => _editSeats(creators),
-                key: const ValueKey('roundtable-seat-settings'))),
-        Positioned(
-            right: 22,
-            top: 20,
-            child: Row(children: [
-              _pill(CupertinoIcons.person_2, '我的博主  ${creators.length}',
-                  () => _redraw(() => _creatorListExpanded = true),
-                  key: const ValueKey('roundtable-open-creators')),
-              const SizedBox(width: 10),
-              _pill(Icons.add, '添加博主', add, primary: true)
-            ]))
-      ],
+      Positioned(
+          left: 22,
+          top: 20,
+          child: _pill(
+              Icons.chair_outlined,
+              '调整席位  ${seats.length} / $creatorRoundtableMaxSeats',
+              () => _editSeats(creators),
+              key: const ValueKey('roundtable-seat-settings'))),
+      Positioned(
+          right: 22,
+          top: 20,
+          child: Row(children: [
+            _pill(CupertinoIcons.person_2, '我的博主  ${creators.length}',
+                () => _redraw(() => _creatorListExpanded = true),
+                key: const ValueKey('roundtable-open-creators')),
+            const SizedBox(width: 10),
+            _pill(Icons.add, '添加博主', add, primary: true)
+          ])),
       if (seats.isEmpty)
         Align(
             alignment: const Alignment(0, -.5),
@@ -349,33 +470,18 @@ extension _DesktopStudio on _CreatorRoundtablePageState {
                     borderColor: Colors.white24,
                     radius: 25),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(empty ? '✧   初次使用' : '我的圆桌',
-                      style: const TextStyle(color: _mint, fontSize: 14)),
+                  const Text('我的圆桌',
+                      style: TextStyle(color: _mint, fontSize: 14)),
                   const SizedBox(height: 10),
-                  Text(empty ? '邀请第一位博主入席' : '选择要展示的博主',
-                      style: const TextStyle(
-                          fontSize: 26, fontWeight: FontWeight.bold)),
+                  const Text('选择要展示的博主',
+                      style:
+                          TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 9),
-                  Text(
-                      empty
-                          ? '粘贴抖音链接，选择作品。蒸馏完成后就能向博主提问。'
-                          : '生成全身形象后就能入席。未入席也可以参与回答。',
-                      style: _caption),
+                  const Text('生成全身形象后就能入席。未入席也可以参与回答。', style: _caption),
                   _gap,
-                  if (empty)
-                    _pill(Icons.add, '添加博主', add, primary: true)
-                  else
-                    _pill(Icons.chair_outlined, '安排博主入席',
-                        () => _editSeats(creators),
-                        primary: true),
-                  if (empty)
-                    TextButton(
-                        style: TextButton.styleFrom(
-                            backgroundColor: Colors.transparent,
-                            side: BorderSide.none,
-                            foregroundColor: _mint),
-                        onPressed: () => _navigate(3),
-                        child: const Text('只想获取视频或逐字稿？ 去视频解析  ›'))
+                  _pill(Icons.chair_outlined, '安排博主入席',
+                      () => _editSeats(creators),
+                      primary: true),
                 ])))
     ];
   }

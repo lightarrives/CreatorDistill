@@ -89,6 +89,14 @@ add_dependencies(flutter_wrapper_app flutter_assemble)
 # flutter tool.
 set(PHONY_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/_phony_")
 set_source_files_properties("${PHONY_OUTPUT}" PROPERTIES SYMBOLIC TRUE)
+set(FLUTTER_BACKEND "${FLUTTER_ROOT}/packages/flutter_tools/bin/tool_backend.bat")
+if(PROJECT_DIR MATCHES "[^ -~]")
+  # gen_snapshot on Windows can misread non-ASCII absolute paths.
+  string(SHA256 PROJECT_HASH "${PROJECT_DIR}")
+  string(SUBSTRING "${PROJECT_HASH}" 0 16 PROJECT_ID)
+  set(FLUTTER_BACKEND powershell.exe -NoProfile -NonInteractive
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/run_backend.ps1" "${PROJECT_ID}")
+endif()
 add_custom_command(
   OUTPUT ${FLUTTER_LIBRARY} ${FLUTTER_LIBRARY_HEADERS}
     ${CPP_WRAPPER_SOURCES_CORE} ${CPP_WRAPPER_SOURCES_PLUGIN}
@@ -96,7 +104,7 @@ add_custom_command(
     ${PHONY_OUTPUT}
   COMMAND ${CMAKE_COMMAND} -E env
     ${FLUTTER_TOOL_ENVIRONMENT}
-    "${FLUTTER_ROOT}/packages/flutter_tools/bin/tool_backend.bat"
+    ${FLUTTER_BACKEND}
       ${FLUTTER_TARGET_PLATFORM} $<CONFIG>
   VERBATIM
 )
