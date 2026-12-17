@@ -1,9 +1,12 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:zhiban_ui/widgets/ui_icon_button.dart';
 
+import '../../config/client_assets.dart';
 import '../local_workspace/services/local_workspace_store.dart';
 import '../../widgets/ui/ui_network_image.dart';
+import 'services/core/creator_platform.dart';
 
 const roundtableControlHeight = 36.0;
 const roundtableActionHeight = 32.0;
@@ -43,6 +46,17 @@ const roundtableIconControlStyle = ButtonStyle(
   iconSize: WidgetStatePropertyAll(16),
   shape: _roundtableControlShape,
 );
+
+Widget roundtablePlatformIcon(CreatorPlatform platform, double size) {
+  final file = platform.spec.assetFile;
+  final asset = ClientAssets.path('assets/images/creator_roundtable_$file');
+  return ClipRRect(
+    borderRadius: BorderRadius.circular(5),
+    child: file.endsWith('.svg')
+        ? SvgPicture.asset(asset, width: size, height: size)
+        : Image.asset(asset, width: size, height: size, excludeFromSemantics: true),
+  );
+}
 
 Widget roundtableCreatorAvatar(LocalRow creator, double size) {
   final url = '${creator['avatar_url'] ?? ''}'.trim();

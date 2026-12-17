@@ -37,10 +37,14 @@ import 'package:creator_distill/routes/route_paths.dart';
 import 'package:creator_distill/widgets/ui/ui_network_image.dart';
 import 'package:zhiban_ui/zhiban_ui.dart';
 
-import 'services/douyin_creator_runtime.dart';
-import 'services/douyin_creator_service.dart';
-import 'services/douyin_login_transition.dart';
-import 'services/douyin_webview_environment.dart';
+import 'services/channels/xiaohongshu/xhs_session_verifier.dart';
+import 'services/core/creator_work_collector.dart';
+import 'services/core/creator_channel_adapter.dart';
+import 'services/core/creator_platform.dart';
+import 'services/channels/douyin/douyin_channel_adapter.dart';
+import 'services/core/platform_webview_env.dart';
+import 'services/channels/xiaohongshu/xhs_channel_adapter.dart';
+import 'platform_auth_dialog.dart';
 import 'services/creator_subtitles.dart';
 import 'services/creator_expert_workflow.dart';
 import 'services/creator_graph_topics.dart';
@@ -128,74 +132,60 @@ final creatorRemoteMediaProvider =
 final creatorDouyinAdapterProvider = Provider<DouyinCreatorService Function()>(
     (ref) => DouyinCreatorService.new);
 
+final creatorXhsAdapterProvider =
+    Provider<CreatorChannelAdapter Function()>((ref) => XhsCreatorService.new);
+
 final creatorDouyinPagePauseProvider =
     Provider<Duration Function(int completedPages)>(
-        (ref) => douyinAntiBanPageDelay);
+        (ref) => creatorPageDelay);
 
 final creatorDouyinMediaPauseProvider =
-    Provider<Duration Function()>((ref) => douyinAntiBanMediaDelay);
+    Provider<Duration Function()>((ref) => creatorMediaDelay);
 
 final creatorDouyinSessionProvider =
     Provider<Future<String> Function()>((ref) => _douyinLoginCookie);
 
-String formatDouyinCookieHeader(Iterable<Cookie> cookies) {
-  final deduped = <String, ({String value, bool exactHost})>{};
-  for (final cookie in cookies) {
-    final domain = (cookie.domain ?? '').replaceFirst(RegExp(r'^\.'), '');
-    if (domain != 'douyin.com' && !domain.endsWith('.douyin.com')) continue;
-    final rawName = cookie.name;
-    final rawValue = '${cookie.value ?? ''}';
-    final name = rawName.trim();
-    final value = rawValue.trim();
-    if (name.isEmpty ||
-        value.isEmpty ||
-        rawName.contains(RegExp(r'[=;\r\n]')) ||
-        rawValue.contains(RegExp(r'[;\r\n]')) ||
-        (isDouyinSessionName(name) && !isDouyinSessionValue(value))) {
-      continue;
-    }
-    final exactHost = domain == 'www.douyin.com';
-    final existing = deduped[name];
-    if (existing == null || (!existing.exactHost && exactHost)) {
-      deduped[name] = (value: value, exactHost: exactHost);
-    }
+final creatorXhsSessionProvider = Provider<Future<String> Function()>(
+  (ref) => readXhsChannelSession,
+);
+
+Future<String> readCreatorPlatformSession(
+    WidgetRef ref, CreatorPlatform platform) =>
+    switch (platform) {
+      CreatorPlatform.douyin => ref.read(creatorDouyinSessionProvider)(),
+      CreatorPlatform.xiaohongshu => ref.read(creatorXhsSessionProvider)(),
+    };
+
+CreatorChannelAdapter createCreatorPlatformAdapter(
+    WidgetRef ref, CreatorPlatform platform) =>
+    switch (platform) {
+      CreatorPlatform.douyin => ref.read(creatorDouyinAdapterProvider)(),
+      CreatorPlatform.xiaohongshu => ref.read(creatorXhsAdapterProvider)(),
+    };
+
+const _creatorLinkHint = '粘贴抖音或小红书的博主主页、作品链接或分享文案';
+const _invalidCreatorLink = CreatorChannelException(
+  '请粘贴一条有效的抖音或小红书博主主页、作品链接或分享文案。',
+);
+
+({CreatorPlatform platform, String link}) normalizeCreatorLink(String text) {
+  final platform = CreatorPlatform.detectFromText(text);
+  if (platform == null) throw _invalidCreatorLink;
+  try {
+    final link = switch (platform) {
+      CreatorPlatform.xiaohongshu => XhsCreatorService.normalizeLink(text),
+      CreatorPlatform.douyin => DouyinCreatorService.normalizeLink(text),
+    };
+    return (platform: platform, link: link);
+  } on CreatorChannelException {
+    throw _invalidCreatorLink;
+  } on FormatException {
+    throw _invalidCreatorLink;
   }
-  final signedIn =
-      deduped.containsKey('sessionid') || deduped.containsKey('sessionid_ss');
-  if (!signedIn) return '';
-  return deduped.entries.map((entry) => '${entry.key}=${entry.value.value}').join('; ');
 }
 
-Future<void>? _macOsCookieStoreReady;
-
-Future<void> _ensureMacOsCookieStoreReady() {
-  if (!Platform.isMacOS) return Future.value();
-  return _macOsCookieStoreReady ??= () async {
-    try {
-      await const MethodChannel('cn.qkfintech.zhiban/local-documents')
-          .invokeMethod<bool>('ensureWebKitCookieStoreReady');
-    } on MissingPluginException {
-      // Widget tests or environments without the macOS runner skip warmup.
-    } on PlatformException {
-      // Fall back to direct CookieManager lookup below.
-    }
-  }();
-}
-
-Future<String> _douyinLoginCookie() async {
-  if (InAppWebViewPlatform.instance == null) {
-    throw MissingPluginException('当前环境不支持内置抖音登录');
-  }
-  await _ensureMacOsCookieStoreReady();
-  final manager = await DouyinWebViewEnvironment.shared.cookies();
-  final url = WebUri('https://www.douyin.com/');
-  final first = formatDouyinCookieHeader(await manager.getCookies(url: url));
-  if (first.isNotEmpty) return first;
-  // macOS WKHTTPCookieStore can transiently return empty right after launch or
-  // WebView teardown before hydrating persistent cookies from disk.
-  await Future<void>.delayed(const Duration(milliseconds: 150));
-  return formatDouyinCookieHeader(await manager.getCookies(url: url));
-}
+Future<String> _douyinLoginCookie() =>
+    readPlatformLoginCookie(CreatorPlatform.douyin);
 
 enum _CreatorRailTone { running, warning, error }
 
@@ -309,6 +299,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         mediaRoots: [dirs.activeRoot, ...dirs.fallbackRoots],
         session: ref.read(creatorDouyinSessionProvider),
         adapter: ref.read(creatorDouyinAdapterProvider),
+        platformSession: (p) => readCreatorPlatformSession(ref, p),
+        platformAdapter: (p) => createCreatorPlatformAdapter(ref, p),
         remote: ref.read(creatorRemoteMediaProvider),
         pause: ref.read(creatorDouyinMediaPauseProvider),
         transcriber: () => CreatorMediaTranscriber(retryPromptEcho: true));
@@ -324,7 +316,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   bool _savingSeats = false;
   DateTime? _lastAutomaticCheck;
   AppLifecycleListener? _lifecycle;
-  final _updateReaders = <DouyinCreatorService>{};
+  final _updateReaders = <CreatorChannelAdapter>{};
 
   int _creatorDetailTab = 0;
   bool _showSync = false;
@@ -580,14 +572,24 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     }
   }
 
-  Future<bool> _isDouyinChannelConnected() async {
-    try {
-      return (await ref.read(creatorDouyinSessionProvider)()).isNotEmpty;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
+  Future<bool> _hasConnectedCreatorChannel() async {
+    for (final platform in CreatorPlatform.values) {
+      if (!mounted) return false;
+      try {
+        if ((await readCreatorPlatformSession(ref, platform)).isNotEmpty) {
+          return true;
+        }
+      } on PlatformException {
+        continue;
+      } on MissingPluginException {
+        continue;
+      } on PlatformWebViewException {
+        continue;
+      } on XhsSessionCheckException {
+        continue;
+      }
     }
+    return false;
   }
 
   Future<bool> _hasConfiguredModel(String? selectedModel) async {
@@ -612,8 +614,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       {bool fromWelcome = false}) async {
     if (fromWelcome) {
       try {
-        DouyinCreatorService.normalizeLink(_creatorDraft.text);
-      } on DouyinCreatorException catch (error) {
+        normalizeCreatorLink(_creatorDraft.text);
+      } on CreatorChannelException catch (error) {
         _showNotice(error.message);
         return;
       }
@@ -651,7 +653,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       _creatorDraft.clear();
       return _importPreview(store, selectedModel, result);
     }
-    final hasChannel = await _isDouyinChannelConnected();
+    final hasChannel = await _hasConnectedCreatorChannel();
     if (!mounted) return;
     if (!hasModel || !hasChannel) {
       final action = await showRoundtableDialog<String>(
@@ -787,7 +789,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                   ),
                   const SizedBox(height: 8),
                   requirementRow(
-                    title: '连接自媒体渠道（抖音）',
+                    title: '连接自媒体渠道（抖音或小红书）',
                     subtitle: '授权后可读取并同步博主作品列表',
                     ready: hasChannel,
                     readyLabel: '已授权',
@@ -850,10 +852,12 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     final author = result['author'] as Map<String, dynamic>;
     final sourceId = (author['id'] as String? ?? '').trim();
     if (sourceId.isEmpty) return;
+    final channel =
+        CreatorPlatform.fromChannel(result['channel'] as String?).id;
     final profiles = await store.creatorProfiles();
     final creator = profiles
         .where((row) =>
-            row['source_account_id'] == sourceId && row['channel'] == 'douyin')
+            row['source_account_id'] == sourceId && row['channel'] == channel)
         .firstOrNull;
     final id = creator?['id'] as String?;
     final pending =
@@ -983,7 +987,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     final cancel = run.cancel;
     String? id = creator?['id'] as String?;
     String? jobId;
-    DouyinCreatorService? adapter;
+    final platform = CreatorPlatform.fromChannel(
+      preview?['channel'] as String? ?? creator?['channel'] as String?,
+    );
+    CreatorChannelAdapter? adapter;
     String? session;
     String? pauseSummary;
     var expertPauseSaved = true;
@@ -1003,10 +1010,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       }
     }
 
-    DouyinCreatorService connect() {
+    CreatorChannelAdapter connect() {
       checkActive();
       if (adapter case final service?) return service;
-      final service = adapter = ref.read(creatorDouyinAdapterProvider)();
+      final service = adapter = createCreatorPlatformAdapter(ref, platform);
       unawaited(cancel.whenCancel.then((_) => service.close()));
       return service;
     }
@@ -1015,17 +1022,17 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       checkActive();
       if (session case final cookie?) return cookie;
       final cookie = await Future.any<String>([
-        ref.read(creatorDouyinSessionProvider)().timeout(
+        readCreatorPlatformSession(ref, platform).timeout(
               const Duration(seconds: 15),
-              onTimeout: () =>
-                  throw const DouyinCreatorException('读取抖音登录状态超时，请重试或重新连接抖音。'),
+              onTimeout: () => throw CreatorChannelException(
+                  '读取${platform.label}登录状态超时，请重试或重新连接${platform.label}。'),
             ),
         cancel.whenCancel.then<String>(
             (_) => throw const CreatorWorkflowException('任务已暂停。')),
       ]);
       checkActive();
       if (cookie.isEmpty) {
-        throw const DouyinCreatorException('请先重新连接抖音账号，再继续任务。');
+        throw CreatorChannelException('请先重新连接${platform.label}账号，再继续任务。');
       }
       return session = cookie;
     }
@@ -1071,7 +1078,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         checkpoint = {
           'author_id': authorId,
           'next_cursor': null,
-          'cursors': <int>[],
+          'cursors': <Object>[],
           'persisted': true,
           'works': {
             for (final work in savedWorks)
@@ -1081,7 +1088,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         };
         final savedImport = await store.beginCreatorImport(
             author, const [], checkpoint,
-            fullProfile: false);
+            fullProfile: false, channel: platform.id);
         jobId = savedImport.jobId;
       } else if (pending != null) {
         checkpoint = _syncCheckpoint(pending)!;
@@ -1104,8 +1111,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           'author_id': authorId,
           'next_cursor': adoptedSyncId != null
               ? saved!['next_cursor']
-              : (preview?['next_cursor']),
-          'cursors': adoptedSyncId != null ? saved!['cursors'] : [0],
+              : (fullProfile ? (preview?['next_cursor']) : null),
+          'cursors': adoptedSyncId != null
+              ? saved!['cursors']
+              : [platform == CreatorPlatform.xiaohongshu ? '' : 0],
           'persisted': true,
           'works': <String, Object?>{
             if (adoptedSyncId != null)
@@ -1116,7 +1125,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         };
         final savedImport = await store.beginCreatorImport(
             author, incoming, checkpoint,
-            fullProfile: fullProfile, adoptSyncJob: adoptedSyncId);
+            fullProfile: fullProfile,
+            adoptSyncJob: adoptedSyncId,
+            channel: platform.id);
         final isNew = id == null;
         id = savedImport.creatorId;
         jobId = savedImport.jobId;
@@ -1156,8 +1167,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           log('恢复', '已保留 $savedWorks 条作品（$pages 页），继续${stage.stepLabel}。');
         }
       }
-      if (checkpoint['next_cursor'] is int) {
-        report(CreatorImportStage.saving, '正在读取抖音登录状态…');
+      final nextCursor = checkpoint['next_cursor'];
+      if (nextCursor is int || (nextCursor is String && nextCursor.isNotEmpty)) {
+        report(CreatorImportStage.saving, '正在读取${platform.label}登录状态…');
         final cookie = await readCookie();
         final service = connect();
         var pages = (checkpoint['cursors'] as List).length;
@@ -1166,15 +1178,16 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           final seconds = (delay.inMilliseconds / 1000).ceil();
           report(CreatorImportStage.saving,
               '已读取第 $completedPages 页，防风控随机休眠 $seconds 秒…');
-          await waitDouyinPause(delay, cancel.whenCancel.then<void>((_) {}));
+          await waitCreatorReadPause(delay, cancel.whenCancel.then<void>((_) {}));
           checkActive();
         }
 
         final pageDelay = ref.read(creatorDouyinPagePauseProvider);
         final delay = pageDelay(pages);
         if (delay > Duration.zero) await waitBeforePage(delay, pages);
-        await collectDouyinWorks(
+        await collectCreatorWorks(
           authorId: authorId,
+          initialCursor: platform == CreatorPlatform.xiaohongshu ? '' : 0,
           checkpoint: checkpoint,
           archivedAuthor: author,
           fetch: (cursor, count) {
@@ -1192,7 +1205,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           onPersistPage: (pageAuthor, pageWorks, progress) async {
             checkActive();
             await store.saveCreatorImportPage(
-                activeJob, pageAuthor, pageWorks, progress);
+                activeJob, pageAuthor, pageWorks, progress,
+                channel: platform.id);
             checkpoint = Map<String, dynamic>.from(progress);
             recordSavedPages(checkpoint);
             byId.addEntries(
@@ -1221,16 +1235,16 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         report(mediaStage, '正在检查已归档的媒体和逐字稿…');
         final needsRestore =
             pending != null || adoptedSyncId != null || restoreStoredWorks;
+        final needsWorkResolve =
+            needsRestore || platform == CreatorPlatform.xiaohongshu;
         final (mediaInputs, archivedWorks) = needsRestore
             ? await _restoreCreatorMediaInputs(
                 store, activeCreator, workIds, byId, cancel)
             : (
-                byId.values
-                    .where((work) =>
-                        work.containsKey('media_url') ||
-                        work.containsKey('subtitle_url') ||
-                        (work['images'] as List?)?.isNotEmpty == true)
-                    .toList(),
+                _prepareMediaInputs(
+                  byId.values,
+                  needsDetailResolve: platform == CreatorPlatform.xiaohongshu,
+                ),
                 0
               );
         checkActive();
@@ -1245,12 +1259,19 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
             onCount: (count) {
               if (mounted && !cancel.isCancelled) run.progress.value = count;
             },
-            resolveWork: needsRestore
+            resolveWork: needsWorkResolve
                 ? (workId, reportStatus) async {
                     if (session == null) reportStatus('正在准备获取作品媒体地址…');
                     final cookie = await readCookie();
                     checkActive();
                     final service = connect();
+                    await _seedAdapterWorkContext(
+                      service,
+                      store,
+                      activeCreator,
+                      workId,
+                      byId[workId],
+                    );
                     return Future.any<Map<String, dynamic>>([
                       service
                           .readSyncedWork(
@@ -1262,7 +1283,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                         const Duration(seconds: 90),
                         onTimeout: () {
                           service.close();
-                          throw const DouyinCreatorException(
+                          throw const CreatorChannelException(
                               '获取作品媒体地址超时，可继续重试。');
                         },
                       ),
@@ -1320,6 +1341,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
             retry: resumeExpert ? expertTask : null,
             cancellation: cancel,
             requireComplete: true,
+            fromSync: true,
             resumeWithDefault: resumeExpert,
             onPaused: (summary, saved) {
               pauseSummary = summary;
@@ -1351,7 +1373,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           : switch (error) {
               StateError(:final message) => message,
               CreatorWorkflowException(:final message) => message,
-              DouyinCreatorException(:final message) => message,
+              CreatorChannelException(:final message) => message,
               _ => '处理未完成，请检查网络及本机存储后重试。',
             };
       var savedPause = paused;
@@ -1392,6 +1414,56 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     }
   }
 
+  List<Map<String, dynamic>> _prepareMediaInputs(
+    Iterable<Map<String, dynamic>> works, {
+    required bool needsDetailResolve,
+  }) {
+    if (needsDetailResolve) {
+      return works.map((work) {
+        final hasMedia = '${work['media_url'] ?? ''}'.trim().isNotEmpty ||
+            (work['images'] as List?)?.isNotEmpty == true;
+        return hasMedia
+            ? work
+            : <String, dynamic>{...work, 'restore_media': true};
+      }).toList();
+    }
+    return works
+        .where((work) =>
+            work.containsKey('media_url') ||
+            work.containsKey('subtitle_url') ||
+            (work['images'] as List?)?.isNotEmpty == true)
+        .toList();
+  }
+
+  Future<void> _seedAdapterWorkContext(
+    CreatorChannelAdapter adapter,
+    LocalWorkspaceStore store,
+    String creatorId,
+    String workId,
+    Map<String, dynamic>? previewWork,
+  ) async {
+    if (!adapter.requiresWorkDetailResolve) return;
+    final token = '${previewWork?['xsec_token'] ?? ''}'.trim();
+    if (previewWork != null && token.isNotEmpty) {
+      adapter.seedWorkContext(workId, previewWork);
+      return;
+    }
+    final stored = await store.creatorWorks(creatorId);
+    for (final row in stored) {
+      if (row['source_work_id'] != workId) continue;
+      final sourceUrl = Uri.tryParse((row['source_url'] as String?) ?? '');
+      final metadata = <String, dynamic>{...?sourceUrl?.queryParameters};
+      try {
+        final decoded = jsonDecode((row['metadata'] as String?) ?? '{}');
+        if (decoded is Map) metadata.addAll(Map<String, dynamic>.from(decoded));
+      } on FormatException {
+        // Older rows can still supply the parameters through their source URL.
+      }
+      adapter.seedWorkContext(workId, metadata);
+      break;
+    }
+  }
+
   Future<(List<Map<String, dynamic>>, int)> _restoreCreatorMediaInputs(
     LocalWorkspaceStore store,
     String creatorId,
@@ -1424,7 +1496,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           final name = creatorArchivedImageName(metadata, index, source);
           if (name == null || !await archivedFileExists('images', name)) {
             complete = false;
-            inputs.putIfAbsent(id, () => {'id': id, 'images': images});
+            inputs[id] = {...?inputs[id], 'id': id, 'images': images};
             break;
           }
         }
@@ -1434,7 +1506,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         }
         continue;
       }
-      if ((metadata['article_body'] as String? ?? '').trim().isNotEmpty) {
+      if (creatorHasArticleBodyOnly(metadata) &&
+          metadata['work_type'] != 'images') {
         inputs.remove(id);
         continue;
       }
@@ -1445,9 +1518,12 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         continue;
       }
       if (cancel.isCancelled) break;
-      inputs.putIfAbsent(id, () => {'id': id, 'restore_media': true});
+      inputs.putIfAbsent(id, () => {'id': id});
     }
-    return (inputs.values.toList(), archivedWorks);
+    return (
+      _prepareMediaInputs(inputs.values, needsDetailResolve: true),
+      archivedWorks,
+    );
   }
 
   Map _creatorWorkMetadata(LocalRow work) {
@@ -1462,9 +1538,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   }
 
   bool _hasImportedArticle(LocalRow work) =>
-      (_creatorWorkMetadata(work)['article_body'] as String? ?? '')
-          .trim()
-          .isNotEmpty;
+      creatorHasArticleBodyOnly(_creatorWorkMetadata(work));
 
   bool _canResumeDistill(LocalRow? task) =>
       const {'failed', 'interrupted', 'paused'}.contains(task?['status']);
@@ -2669,7 +2743,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                           if (initialGender.isEmpty) ...[
                             const SizedBox(height: 6),
                             const Text(
-                              '抖音未公开性别，如需固定人物性别可手动选择。',
+                              '平台未公开性别，如需固定人物性别可手动选择。',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: RoundtablePalette.muted,
@@ -3319,7 +3393,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                       )),
                   subtitle: widget.compactHeader
                       ? Text(
-                          '抖音 · ${creator['work_count'] ?? 0} 个作品',
+                          '${CreatorPlatform.fromChannel(creator['channel'] as String?).label} · ${creator['work_count'] ?? 0} 个作品',
                           style: const TextStyle(
                             color: RoundtablePalette.muted,
                             fontSize: 12,
@@ -3328,7 +3402,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                         )
                       : Row(children: [
                           Tooltip(
-                            message: '抖音',
+                            message: CreatorPlatform.fromChannel(
+                                creator['channel'] as String?).label,
                             child: Container(
                               width: 18,
                               height: 18,
@@ -3339,12 +3414,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                                 border:
                                     Border.all(color: const Color(0xFFE7EEF3)),
                               ),
-                              child: Image.asset(
-                                ClientAssets.path(
-                                    'assets/images/creator_roundtable_douyin.png'),
-                                width: 12,
-                                height: 12,
-                                semanticLabel: '抖音',
+                              child: roundtablePlatformIcon(
+                                CreatorPlatform.fromChannel(
+                                    creator['channel'] as String?),
+                                12,
                               ),
                             ),
                           ),
@@ -3381,9 +3454,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                   onTap: () => onSelect(creator),
                 );
             final sourceAccountId = creator['source_account_id'];
-            final progress = creator['channel'] == 'douyin'
-                ? _backgroundImports[sourceAccountId]?.status
-                : null;
+            final progress =
+                CreatorPlatform.isSupportedChannel(creator['channel'])
+                    ? _backgroundImports[sourceAccountId]?.status
+                    : null;
             return _creatorRailItem(
               creator,
               tile,
@@ -4367,7 +4441,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     if (!mounted) return;
     if (task == null &&
         published == null &&
-        creator['channel'] == 'douyin' &&
+        CreatorPlatform.isSupportedChannel(creator['channel']) &&
         creator['source_account_id'] is String &&
         works.any((work) =>
             work['source_work_id'] is String &&
@@ -4739,6 +4813,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       void Function(String summary, bool saved)? onPaused,
       CancelToken? cancellation,
       bool requireComplete = false,
+      bool fromSync = false,
       bool resumeWithDefault = false}) async {
     final id = creator['id'] as String;
     if (_expertCancels.containsKey(id)) return false;
@@ -4866,7 +4941,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       }
       if (retry == null) {
         jobId = await store.beginCreatorExpertJob(id, model.snapshot, evidence,
-            creatorIdentity: identity);
+            creatorIdentity: identity, fromSync: fromSync);
       } else if (jobId == null) {
         final existing = retry['id'] as String;
         if (resumeWithDefault && originalModel != null) {
@@ -4879,16 +4954,34 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       }
       final activeJob = jobId;
       var reported = restored;
+      var accepted = (checkpoint['accepted_methods'] as List? ?? const [])
+          .map((entry) => Map<String, Object>.from(entry as Map))
+          .toList();
+      final syncing = fromSync || request['trigger'] == 'work-sync';
+      if (syncing && restored == 0 && offset == 0 && accepted.isEmpty) {
+        final reuse = reusableCreatorGroups(
+            evidence, model.snapshot, await store.publishedDistillation(id));
+        if (reuse.groups.isNotEmpty) {
+          completedGroups.addAll(reuse.groups);
+          accepted = reuse.methods;
+          reported = reuse.groups.length;
+          for (final group in reuse.groups) {
+            batchModels['$group'] = model.snapshot;
+          }
+          await store.checkpointCreatorExpertJob(activeJob, 0, reported, accepted,
+              completedGroups: reuse.groups.toList(), batchModels: batchModels);
+          pauseSummary = '蒸馏 $reported / ${progress.total} 批';
+          logResume('复用', '沿用 $reported 条作品的提炼结果，剩余 ${progress.total - reported} 条待提炼。');
+        }
+      }
       reportDistill('蒸馏 $reported / ${progress.total} 批',
           log: false, progress: reported / progress.total);
       final methods = await buildCreatorMethods(evidence, model.complete,
           resumeOffset: offset,
           resumeBatch: checkpoint['batch'] as int? ?? 0,
-          acceptedMethods: (checkpoint['accepted_methods'] as List? ?? const [])
-              .map((entry) => Map<String, Object>.from(entry as Map))
-              .toList(),
+          acceptedMethods: accepted,
           completedGroups: completedGroups,
-          requireComplete: requireComplete || resumeWithDefault,
+          requireComplete: syncing || requireComplete || resumeWithDefault,
           isCancelled: () => cancel.isCancelled,
           onCheckpointProgress: (offset, batch, methods, groups) async {
             for (final group in groups) {
@@ -5318,9 +5411,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     final mediaRunning = _mediaJobs.containsKey(id);
     final distillCancel = _expertCancels[id];
     final distillRunning = distillCancel != null;
-    final backgroundImport = creator['channel'] == 'douyin'
-        ? _backgroundImports[creator['source_account_id']]?.status
-        : null;
+    final backgroundImport =
+        CreatorPlatform.isSupportedChannel(creator['channel'])
+            ? _backgroundImports[creator['source_account_id']]?.status
+            : null;
 
     Widget buildBar(_CreatorRailJobs? jobs) {
       final pendingImport = jobs?.pendingImport;
@@ -5561,7 +5655,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                     ? (canStopSync ? () => run.cancel() : null)
                     : (open ||
                             _mediaJobs.containsKey(id) ||
-                            creator['channel'] != 'douyin'
+                            (creator['channel'] != 'douyin' &&
+                                creator['channel'] != 'xiaohongshu')
                         ? null
                         : canCheck
                             ? (_checking.isNotEmpty
@@ -5579,7 +5674,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                 alignment: Alignment.centerRight,
                 child: TextButton(
                     onPressed: _openDistillSettings, child: const Text('去配置')))
-            : creator['channel'] == 'douyin' &&
+            : CreatorPlatform.isSupportedChannel(creator['channel']) &&
                     !importRunning &&
                     (pendingImport == null ||
                         pendingImport['stage'] == 'analyzing')
@@ -5629,11 +5724,14 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       final pending =
           current == null ? await store.lastResumableCreatorSyncJob(id) : null;
       if (!mounted) return;
+      final platform =
+          CreatorPlatform.fromChannel(creator['channel'] as String?);
       await showRoundtableDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (_) => _SyncCreatorDialog(
           title: _syncLabel(creator),
+          platform: platform,
           pending: pending,
           initialRun: current,
           initialFailure: _syncFailures[id],
@@ -5642,7 +5740,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           },
           onStart: (request) {
             final run = _CreatorSyncRun(
-              ref.read(creatorDouyinAdapterProvider)(),
+              createCreatorPlatformAdapter(ref, platform),
               latest: request.latest,
             );
             _attachCreatorSyncRunLogs(id, run);
@@ -5679,6 +5777,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
   ) async {
     final id = creator['id'] as String;
     final authorId = creator['source_account_id'] as String?;
+    final platform = run.adapter.platform;
     void progress(String status) {
       if (mounted && !run.cancelled) setState(() => run.update(status));
     }
@@ -5686,7 +5785,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     String? jobId;
     try {
       if (authorId == null || authorId.isEmpty) {
-        throw const DouyinCreatorException('缺少抖音博主标识，请重新导入该博主。');
+        throw CreatorChannelException('缺少${platform.label}博主标识，请重新导入该博主。');
       }
       final resume = pending != null && _syncLatest(pending) == request.latest;
       final checkpoint = resume ? _syncCheckpoint(pending) : null;
@@ -5727,16 +5826,16 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           }
           final hasLocalMedia = creatorArchivedMediaName(meta) != null;
           final hasImages = (meta['images'] as List?)?.isNotEmpty == true;
-          final hasArticle =
-              (meta['article_body'] as String? ?? '').trim().isNotEmpty;
+          final hasArticle = creatorHasArticleBodyOnly(meta);
           if (!hasLocalMedia && !hasImages && !hasArticle) {
             missingMediaSourceIds.add(sourceId);
           }
         }
       }
 
-      final result = await collectDouyinWorks(
+      final result = await collectCreatorWorks(
         authorId: authorId,
+        initialCursor: platform == CreatorPlatform.xiaohongshu ? '' : 0,
         latest: request.latest,
         checkpoint: checkpoint,
         archivedAuthor: {
@@ -5766,6 +5865,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                 final pageSaved = await store.importCreatorWorks(
                   pageAuthor,
                   pageWorks,
+                  channel: platform.id,
                 );
                 totalAdded += pageSaved.added;
                 for (final work in pageWorks) {
@@ -5789,7 +5889,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           progress(batchCooldown
               ? '已读取第 $completedPages 页，防风控冷却休眠 $seconds 秒…'
               : '已读取第 $completedPages 页，防风控随机休眠 $seconds 秒…');
-          await waitDouyinPause(delay, run.cancelledFuture);
+          await waitCreatorReadPause(delay, run.cancelledFuture);
           run.checkActive();
         },
         shouldRestorePersistedWork: missingMediaSourceIds.isEmpty
@@ -5799,6 +5899,8 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           run.checkActive();
           restored++;
           progress('正在补取已读取页的第 $restored 条作品详情…');
+          await _seedAdapterWorkContext(run.adapter, store, id, workId, null);
+          run.checkActive();
           return run.adapter.readSyncedWork(
             cookie: request.cookie,
             authorId: authorId,
@@ -5820,6 +5922,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       final saved = await store.importCreatorWorks(
         result.author,
         remainingWorks,
+        channel: platform.id,
         syncJobId: activeJob,
       );
       totalAdded += saved.added;
@@ -5839,9 +5942,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       var message = run.cancelled
           ? _CreatorSyncRun.cancelledMessage
           : switch (error) {
-              DouyinCreatorException(:final message) => message,
+              CreatorChannelException(:final message) => message,
               StateError(:final message) => message.toString(),
-              _ => '作品同步失败，请确认抖音登录状态和网络后重试。',
+              _ =>
+                '作品同步失败，请确认${CreatorPlatform.fromChannel(creator['channel'] as String?).label}登录状态和网络后重试。',
             };
       if (jobId != null) {
         try {
@@ -5855,7 +5959,7 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         setState(() => _syncFailures[id] = (
               message: message,
               requiresLogin: !run.cancelled &&
-                  error is DouyinCreatorException &&
+                  error is CreatorChannelException &&
                   error.requiresLogin,
               latest: request.latest,
             ));
@@ -5885,8 +5989,38 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       if (!_expertCancels.containsKey(id)) {
         setState(() => _expertMessages[id] = checking);
       }
-      run.mediaSummary = await _archiveRemoteMedia(store, id, synced,
-          transcribeAllArchived: true, resuming: resuming);
+      final adapter = run.adapter;
+      final needsDetailResolve = adapter.requiresWorkDetailResolve;
+      final mediaInputs = needsDetailResolve
+          ? _prepareMediaInputs(synced, needsDetailResolve: true)
+          : synced;
+      final authorId = '${creator['source_account_id'] ?? ''}'.trim();
+      final byId = {
+        for (final w in synced)
+          if (w['id'] is String) w['id'] as String: w,
+      };
+      run.mediaSummary = await _archiveRemoteMedia(store, id, mediaInputs,
+          transcribeAllArchived: true,
+          resuming: resuming,
+          resolveWork: needsDetailResolve
+              ? (workId, reportStatus) async {
+                  final cookie = await readCreatorPlatformSession(
+                      ref, adapter.platform);
+                  await _seedAdapterWorkContext(
+                    adapter,
+                    store,
+                    id,
+                    workId,
+                    byId[workId],
+                  );
+                  return adapter.readSyncedWork(
+                    cookie: cookie,
+                    authorId: authorId,
+                    workId: workId,
+                    onStatus: reportStatus,
+                  );
+                }
+              : null);
       if (!active()) return;
       run.update(checking);
       final works = await store.creatorWorks(id);
@@ -6028,8 +6162,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
           return false;
         }
         final metadata = _creatorWorkMetadata(work);
-        return (metadata['images'] as List? ?? const []).isEmpty &&
-            (metadata['article_body'] as String? ?? '').trim().isEmpty;
+        return metadata['work_type'] != 'images' &&
+            (metadata['images'] as List? ?? const []).isEmpty &&
+            !creatorHasArticleBodyOnly(metadata);
       }).toList();
       var savedTranscripts = videos.where((work) =>
           (work['transcript'] as String? ?? '').trim().isNotEmpty).length;
@@ -6447,7 +6582,13 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
         .whereType<String>()
         .firstOrNull;
     final source = (firstImage ?? work['cover_url'] as String? ?? '').trim();
-    final fallback = Center(child: _creatorDouyinMark(17));
+    const fallback = Center(
+      child: Icon(
+        CupertinoIcons.play_rectangle,
+        size: 18,
+        color: RoundtablePalette.muted,
+      ),
+    );
     return SizedBox.square(
       dimension: size,
       child: source.isEmpty
@@ -6613,17 +6754,10 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
     });
   }
 
-  Widget _creatorDouyinMark(double size) => Image.asset(
-        ClientAssets.path('assets/images/creator_roundtable_douyin.png'),
-        width: size,
-        height: size,
-        semanticLabel: '抖音',
-      );
-
   String _workType(LocalRow work) {
     final metadata = _creatorWorkMetadata(work);
     if ((metadata['images'] as List?)?.isNotEmpty == true ||
-        creatorArticleParagraphs(metadata).isNotEmpty ||
+        creatorHasArticleBodyOnly(metadata) ||
         Uri.tryParse('${work['source_url']}')?.path.startsWith('/note/') ==
             true) {
       return '图文';
@@ -6668,11 +6802,14 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
       padding: const EdgeInsets.all(20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          _creatorDouyinMark(17),
+          roundtablePlatformIcon(
+              CreatorPlatform.fromChannel(work['channel'] as String?), 17),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              kind == '图文' ? '抖音图文' : kind,
+              kind == '图文'
+                  ? '${CreatorPlatform.fromChannel(work['channel'] as String?).label}图文'
+                  : kind,
               style: const TextStyle(
                 fontSize: 13,
                 color: RoundtablePalette.secondary,
@@ -6794,13 +6931,13 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
                     runSpacing: 6,
                     children: [
                       for (final (icon, value, label) in [
-                        (CupertinoIcons.heart, work['likes'] ?? 0, '赞'),
+                        (CupertinoIcons.heart, work['likes'] ?? '—', '赞'),
                         (
                           CupertinoIcons.chat_bubble,
-                          work['comments'] ?? 0,
+                          work['comments'] ?? '—',
                           '评论'
                         ),
-                        (CupertinoIcons.star, work['collects'] ?? 0, '收藏'),
+                        (CupertinoIcons.star, work['collects'] ?? '—', '收藏'),
                       ])
                         Row(
                           mainAxisSize: MainAxisSize.min,
@@ -7144,9 +7281,9 @@ class _CreatorRoundtablePageState extends ConsumerState<CreatorRoundtablePage> {
               runSpacing: 6,
               children: [
                 for (final (icon, value, label) in [
-                  (CupertinoIcons.heart, work['likes'] ?? 0, '赞'),
-                  (CupertinoIcons.chat_bubble, work['comments'] ?? 0, '评论'),
-                  (CupertinoIcons.star, work['collects'] ?? 0, '收藏'),
+                  (CupertinoIcons.heart, work['likes'] ?? '—', '赞'),
+                  (CupertinoIcons.chat_bubble, work['comments'] ?? '—', '评论'),
+                  (CupertinoIcons.star, work['collects'] ?? '—', '收藏'),
                 ])
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -8306,7 +8443,7 @@ class _CreatorSyncRun extends ChangeNotifier {
 
   static const cancelledMessage = '同步已取消，可重新打开后继续。';
   static const _maxLogEntries = 200;
-  final DouyinCreatorService adapter;
+  final CreatorChannelAdapter adapter;
   final int? latest;
   final _cancelledSignal = Completer<void>();
   Future<void> get cancelledFuture => _cancelledSignal.future;
@@ -8403,7 +8540,7 @@ class _CreatorSyncRun extends ChangeNotifier {
   }
 
   void checkActive() {
-    if (cancelled) throw const DouyinCreatorException(cancelledMessage);
+    if (cancelled) throw const CreatorChannelException(cancelledMessage);
   }
 }
 
@@ -8416,6 +8553,7 @@ typedef _CreatorSyncFailure = ({
 class _SyncCreatorDialog extends ConsumerStatefulWidget {
   const _SyncCreatorDialog({
     required this.title,
+    this.platform = CreatorPlatform.douyin,
     required this.pending,
     required this.initialRun,
     required this.initialFailure,
@@ -8424,6 +8562,7 @@ class _SyncCreatorDialog extends ConsumerStatefulWidget {
     required this.onFailure,
   });
   final String title;
+  final CreatorPlatform platform;
   final _CreatorSyncFailure? initialFailure;
   final ValueChanged<_CreatorSyncFailure> onFailure;
   final LocalRow? pending;
@@ -8472,10 +8611,10 @@ class _SyncCreatorDialogState extends ConsumerState<_SyncCreatorDialog> {
     }
     setState(() => _checking = true);
     try {
-      final cookie = await ref.read(creatorDouyinSessionProvider)();
+      final cookie = await readCreatorPlatformSession(ref, widget.platform);
       if (!mounted) return;
       if (cookie.isEmpty) {
-        const message = '请先重新连接抖音账号。';
+        final message = '请先重新连接${widget.platform.label}账号。';
         setState(() {
           _error = message;
           _requiresLogin = true;
@@ -8487,7 +8626,9 @@ class _SyncCreatorDialogState extends ConsumerState<_SyncCreatorDialog> {
       final run = widget.onStart((latest: latest, cookie: cookie));
       setState(() => _run = run);
     } catch (_) {
-      if (mounted) setState(() => _error = '无法读取抖音登录状态，请重试。');
+      if (mounted) {
+        setState(() => _error = '无法读取${widget.platform.label}登录状态，请重试。');
+      }
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -8608,9 +8749,9 @@ class _SyncCreatorDialogState extends ConsumerState<_SyncCreatorDialog> {
                       '已读取 ${(checkpoint['cursors'] as List).length} 页，继续时会保留原同步范围。'),
                 ),
               if (_checking)
-                const Padding(
-                  padding: EdgeInsets.only(top: 10),
-                  child: Text('正在检查抖音登录状态…'),
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text('正在检查${widget.platform.label}登录状态…'),
                 ),
               if (_error != null)
                 Padding(
@@ -8633,7 +8774,7 @@ class _SyncCreatorDialogState extends ConsumerState<_SyncCreatorDialog> {
                                 builder: (_) => const _AddDouyinCreatorDialog(
                                     channelOnly: true, resumeSync: true),
                               ),
-                      child: const Text('重新连接抖音'),
+                      child: Text('重新连接${widget.platform.label}'),
                     ),
                   TextButton(
                       style: roundtableTextControlStyle,
@@ -8831,440 +8972,25 @@ class _AddDouyinCreatorDialog extends ConsumerStatefulWidget {
       _AddDouyinCreatorDialogState();
 }
 
-enum _DouyinAuthorizationStep {
-  introduction('抖音授权说明'),
-  scan('连接抖音账号'),
-  scope('确认授权范围'),
-  done('抖音授权成功');
-
-  const _DouyinAuthorizationStep(this.label);
-  final String label;
-}
-
-class _DouyinAuthorizationDialog extends StatefulWidget {
-  const _DouyinAuthorizationDialog({required this.priorSession});
-  final String priorSession;
-
-  @override
-  State<_DouyinAuthorizationDialog> createState() =>
-      _DouyinAuthorizationDialogState();
-}
-
-class _DouyinAuthorizationDialogState
-    extends State<_DouyinAuthorizationDialog> {
-  static final _home = WebUri('https://www.douyin.com/');
-  late final _login = DouyinLoginTransition(widget.priorSession);
-  late bool _renew = widget.priorSession.isNotEmpty;
-  var _step = _DouyinAuthorizationStep.introduction;
-  WebViewEnvironment? _environment;
-  bool _ready = false;
-  bool _confirming = false;
-  int _scanAttempt = 0;
-  Timer? _poll;
-  bool _checking = false;
-  String? _error;
-
-  void _showStep(_DouyinAuthorizationStep step) {
-    _poll?.cancel();
-    _scanAttempt++;
-    setState(() {
-      _step = step;
-      _error = null;
-      _ready = false;
-      _confirming = false;
-      if (step == _DouyinAuthorizationStep.scope) _renew = true;
-    });
-    if (step == _DouyinAuthorizationStep.scan) {
-      unawaited(_prepareScan(_scanAttempt));
-    }
-  }
-
-  Future<void> _prepareScan(int attempt) async {
-    try {
-      final profile = DouyinWebViewEnvironment.shared;
-      final environment = await profile.load();
-      if (!mounted || attempt != _scanAttempt) return;
-      await _login.prepare(
-        renew: _renew,
-        read: _douyinLoginCookie,
-        clear: () async {
-          if (mounted && attempt == _scanAttempt) await profile.clearLogin();
-        },
-      );
-      if (!mounted || attempt != _scanAttempt) return;
-      setState(() {
-        _environment = environment;
-        _ready = true;
-      });
-    } on DouyinWebViewException catch (error) {
-      if (!mounted || attempt != _scanAttempt) return;
-      setState(() => _error = error.message);
-    } catch (_) {
-      if (!mounted || attempt != _scanAttempt) return;
-      setState(() => _error = '无法重置应用内的抖音登录状态，请重试。');
-    }
-  }
-
-  void _startPolling() {
-    if (!mounted || _step != _DouyinAuthorizationStep.scan) return;
-    _poll?.cancel();
-    _poll = Timer.periodic(
-        const Duration(seconds: 2), (_) => unawaited(_checkScan()));
-  }
-
-  Widget _loginView() {
-    if (!_ready) {
-      return Center(
-        child: _error == null
-            ? const CircularProgressIndicator()
-            : TextButton(
-                onPressed: () => _showStep(_DouyinAuthorizationStep.scan),
-                child: const Text('重新加载'),
-              ),
-      );
-    }
-    return InAppWebView(
-      webViewEnvironment: _environment,
-      onWebViewCreated: (_) => _startPolling(),
-      initialUrlRequest: URLRequest(url: _home),
-      initialSettings: InAppWebViewSettings(
-          userAgent: DouyinCreatorService.userAgent,
-          useShouldOverrideUrlLoading: true,
-          mediaPlaybackRequiresUserGesture: true),
-      shouldOverrideUrlLoading: (_, action) async {
-        final uri = action.request.url;
-        final host = uri?.host ?? '';
-        return uri?.scheme == 'https' &&
-                (host == 'douyin.com' ||
-                    host.endsWith('.douyin.com') ||
-                    host.endsWith('.iesdouyin.com'))
-            ? NavigationActionPolicy.ALLOW
-            : NavigationActionPolicy.CANCEL;
-      },
-      onLoadStop: (controller, _) {
-        assert(() {
-          CreatorRoundtablePage.debugOnLoginPageLoaded?.call(controller);
-          return true;
-        }());
-        unawaited(_checkScan());
-      },
-    );
-  }
-
-  Future<void> _checkScan() async {
-    if (!mounted || !_ready || _checking ||
-        _step != _DouyinAuthorizationStep.scan) {
-      return;
-    }
-    final attempt = _scanAttempt;
-    _checking = true;
-    try {
-      final cookie = await _douyinLoginCookie();
-      if (!mounted || attempt != _scanAttempt) return;
-      if (_login.observe(cookie, DateTime.now())) {
-        _showStep(_DouyinAuthorizationStep.scope);
-      } else if (_error != null) {
-        setState(() => _error = null);
-      }
-    } on PlatformException {
-      if (!mounted || attempt != _scanAttempt) return;
-      _login.resetCandidate();
-      setState(() => _error = '无法读取抖音登录状态，请稍后重试。');
-    } on MissingPluginException {
-      if (!mounted || attempt != _scanAttempt) return;
-      _poll?.cancel();
-      setState(() => _error = '当前环境无法读取抖音登录状态。');
-    } finally {
-      _checking = false;
-    }
-  }
-
-  Future<void> _confirmLogin() async {
-    if (_confirming) return;
-    final attempt = _scanAttempt;
-    setState(() => _confirming = true);
-    try {
-      final cookie = await _douyinLoginCookie();
-      if (!mounted || attempt != _scanAttempt) return;
-      if (!_login.matches(cookie)) {
-        _showStep(_DouyinAuthorizationStep.introduction);
-        setState(() {
-          _renew = cookie.isNotEmpty;
-          _error = '登录状态已变化，请重新登录后再确认。';
-        });
-        return;
-      }
-      _showStep(_DouyinAuthorizationStep.done);
-    } catch (_) {
-      if (!mounted || attempt != _scanAttempt) return;
-      setState(() {
-        _confirming = false;
-        _error = '无法确认抖音登录状态，请重试。';
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final scan = _step == _DouyinAuthorizationStep.scan;
-    return UiContentDialog(
-      size: scan ? UiDialogSize.wide : UiDialogSize.compact,
-      maxHeight: 820,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            UiSheetHeader(
-                showCloseTooltip: false,
-                title: _step.label,
-                onClose: () => Navigator.of(context).pop(false)),
-            const Divider(height: 19),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (index, label) in const [
-                  '授权说明',
-                  '连接账号',
-                  '确认范围',
-                  '授权完成',
-                ].indexed)
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Container(
-                      width: 20,
-                      height: 20,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: index == _step.index
-                            ? RoundtablePalette.accent
-                            : index < _step.index
-                                ? RoundtablePalette.soft
-                                : RoundtablePalette.inputFill,
-                        border: index == _step.index
-                            ? null
-                            : Border.all(
-                                color: index < _step.index
-                                    ? RoundtablePalette.softLine
-                                    : RoundtablePalette.line,
-                              ),
-                      ),
-                      child: index < _step.index
-                          ? const Icon(
-                              CupertinoIcons.check_mark,
-                              size: 11,
-                              color: RoundtablePalette.accent,
-                            )
-                          : Text(
-                              '${index + 1}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: index == _step.index
-                                    ? Colors.white
-                                    : RoundtablePalette.muted,
-                              ),
-                            ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(label,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          fontWeight: index == _step.index
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: index == _step.index
-                              ? RoundtablePalette.accent
-                              : index < _step.index
-                                  ? RoundtablePalette.ink
-                                  : RoundtablePalette.muted,
-                        )),
-                  ]),
-              ],
-            ),
-            const SizedBox(height: 18),
-            switch (_step) {
-              _DouyinAuthorizationStep.introduction => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('连接你的抖音账号', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 8),
-                    const Text('连接后，博主圆桌可读取公开博主资料及你在抖音有权查看的作品，用于导入和同步。'),
-                    const SizedBox(height: 10),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: RoundtablePalette.soft,
-                        border: Border.all(color: RoundtablePalette.softLine),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        child: Text(
-                          _renew
-                              ? '继续将退出本应用内的抖音账号，之后需要重新扫码登录。'
-                              : '请在抖音 App 扫码确认。登录状态仅保存在本机。',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: RoundtablePalette.selectedInk,
-                            height: 1.45,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              _DouyinAuthorizationStep.scan => Flexible(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('在手机抖音中确认登录', style: theme.textTheme.titleSmall),
-                      const SizedBox(height: 6),
-                      const Text('在抖音网页选择登录，用手机抖音扫码并确认。'),
-                      const SizedBox(height: 8),
-                      Flexible(
-                        child: SizedBox(
-                          height: (MediaQuery.sizeOf(context).height * .58)
-                              .clamp(230.0, 540.0),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: _loginView(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              _DouyinAuthorizationStep.scope => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('确认账号与授权范围', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 8),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color.alphaBlend(
-                            scheme.primary.withValues(alpha: .065),
-                            scheme.surface),
-                        border: Border.all(
-                            color: scheme.primary.withValues(alpha: .1)),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Row(children: [
-                          Image.asset(
-                            ClientAssets.path(
-                                'assets/images/creator_roundtable_douyin.png'),
-                            width: 32,
-                            height: 32,
-                            excludeFromSemantics: true,
-                          ),
-                          const SizedBox(width: 9),
-                          Expanded(
-                              child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('抖音账号', style: theme.textTheme.titleSmall),
-                              Text('已检测到网页登录',
-                                  style: theme.textTheme.labelMedium),
-                            ],
-                          )),
-                        ]),
-                      ),
-                    ),
-                    const SizedBox(height: 9),
-                    const Text('• 读取公开博主资料'),
-                    const Text('• 读取当前账号可查看的作品及列表'),
-                    const SizedBox(height: 8),
-                    Text('可在渠道设置中断开。', style: theme.textTheme.bodySmall),
-                  ],
-                ),
-              _DouyinAuthorizationStep.done => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Column(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: const Color(0xFFE2F6EC),
-                        foregroundColor: const Color(0xFF188750),
-                        child: const Icon(Icons.check),
-                      ),
-                      const SizedBox(height: 10),
-                      Text('抖音已连接', style: theme.textTheme.titleSmall),
-                      const SizedBox(height: 6),
-                      const Text('可继续添加博主，或回到作品同步。'),
-                    ],
-                  ),
-                ),
-            },
-            if (_error case final message?)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(message, style: TextStyle(color: scheme.error)),
-              ),
-            const Divider(height: 22),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(spacing: 8, children: [
-                if (_step == _DouyinAuthorizationStep.introduction)
-                  TextButton(
-                      style: roundtableCreatorActionStyle,
-                      onPressed: () => Navigator.of(context).pop(false),
-                      child: const Text('取消')),
-                if (scan || _step == _DouyinAuthorizationStep.scope)
-                  TextButton(
-                      style: roundtableCreatorActionStyle,
-                      onPressed: _confirming || (scan && !_ready && _error == null)
-                          ? null
-                          : () => _showStep(_DouyinAuthorizationStep.introduction),
-                      child: Text(scan ? '上一步' : '更换账号')),
-                if (_step == _DouyinAuthorizationStep.introduction)
-                  FilledButton(
-                      style: roundtableCreatorActionStyle,
-                      onPressed: () => _showStep(_DouyinAuthorizationStep.scan),
-                      child: Text(_renew ? '退出并重新登录' : '前往授权')),
-                if (_step == _DouyinAuthorizationStep.scope)
-                  FilledButton(
-                      style: roundtableCreatorActionStyle,
-                      onPressed: _confirming ? null : _confirmLogin,
-                      child: Text(_confirming ? '正在确认…' : '确认范围')),
-                if (_step == _DouyinAuthorizationStep.done)
-                  FilledButton(
-                      style: roundtableCreatorActionStyle,
-                      key: const ValueKey(
-                          'roundtable-douyin-authorization-done'),
-                      onPressed: () => Navigator.of(context).pop(true),
-                      child: const Text('完成')),
-              ]),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+// Platform authorization dialog is defined in platform_auth_dialog.dart.
 
 class _AddDouyinCreatorDialogState
     extends ConsumerState<_AddDouyinCreatorDialog> {
   late final _link = TextEditingController(text: widget.initial);
   bool _limited = true;
-  late final DouyinCreatorService _service;
+  final Map<CreatorPlatform, CreatorChannelAdapter> _services = {};
+  final Map<CreatorPlatform, String> _cookies = {
+    CreatorPlatform.douyin: '',
+    CreatorPlatform.xiaohongshu: '',
+  };
+  final _unverifiedSessions = <CreatorPlatform>{};
+  CreatorPlatform? _linkPlatform;
+  CreatorPlatform get _activePlatform => _linkPlatform ?? CreatorPlatform.douyin;
   bool _busy = false;
   bool _checkingCookie = true;
   bool _showAllPreviewWorks = false;
-  String _cookie = '';
-  DouyinReadStep? _readStep;
-  DouyinReadStep? _setupStep;
+  CreatorReadStep? _readStep;
+  CreatorReadStep? _setupStep;
   bool? _showSetupDetails;
   String? _readMessage;
   String? _error;
@@ -9272,32 +8998,75 @@ class _AddDouyinCreatorDialogState
   LocalRow? _existingCreator;
   ({int pages, int works})? _resumableSync;
 
+  String get _cookie => _cookies[_activePlatform] ?? '';
+
+  CreatorChannelAdapter _serviceFor(CreatorPlatform platform) =>
+      _services.putIfAbsent(
+        platform,
+        () => createCreatorPlatformAdapter(ref, platform),
+      );
+
   @override
   void initState() {
     super.initState();
-    _service = ref.read(creatorDouyinAdapterProvider)();
+    _linkPlatform = CreatorPlatform.detectFromText(widget.initial);
+    _link.addListener(_onLinkChanged);
     unawaited(_initializeSession());
+  }
+
+  void _onLinkChanged() {
+    final platform = CreatorPlatform.detectFromText(_link.text);
+    if (platform == _linkPlatform) return;
+    setState(() {
+      _linkPlatform = platform;
+      _readStep = null;
+      _error = null;
+    });
   }
 
   Future<void> _initializeSession() async {
     await _readCookies();
-    if (mounted && widget.fromWelcome && _cookie.isNotEmpty) {
+    if (mounted && widget.fromWelcome && _cookie.isNotEmpty &&
+        !_unverifiedSessions.contains(_activePlatform)) {
       await _read(refreshSession: false);
     }
   }
 
-  Future<void> _readCookies() async {
+  Future<void> _readCookies({CreatorPlatform? only}) async {
+    final targets = only != null ? [only] : CreatorPlatform.values;
     try {
-      final cookie = await ref.read(creatorDouyinSessionProvider)();
-      if (mounted) {
-        setState(() => _cookie = cookie);
+      for (final platform in targets) {
+        try {
+          final cookie = await readCreatorPlatformSession(ref, platform);
+          if (mounted) {
+            setState(() {
+              _cookies[platform] = cookie;
+              _unverifiedSessions.remove(platform);
+            });
+          }
+        } on XhsSessionCheckException catch (error) {
+          if (mounted) {
+            setState(() {
+              _unverifiedSessions.add(platform);
+              if (only == platform || platform == _activePlatform || widget.channelOnly) {
+                _error = error.message;
+              }
+            });
+          }
+        } on PlatformWebViewException catch (error) {
+          if (only == platform || platform == _activePlatform) {
+            _sessionReadFailed(platform, error.message);
+          }
+        } on MissingPluginException {
+          if (only == platform || platform == _activePlatform) {
+            _sessionReadFailed(platform, '当前环境无法读取${platform.label}登录状态。');
+          }
+        } on PlatformException {
+          if (only == platform || platform == _activePlatform) {
+            _sessionReadFailed(platform, '无法读取应用内${platform.label}登录状态。');
+          }
+        }
       }
-    } on DouyinWebViewException catch (error) {
-      _sessionReadFailed(error.message);
-    } on MissingPluginException {
-      _sessionReadFailed('当前环境无法读取抖音登录状态。');
-    } on PlatformException {
-      _sessionReadFailed('无法读取应用内抖音登录状态。');
     } finally {
       if (mounted && _checkingCookie) {
         setState(() => _checkingCookie = false);
@@ -9305,48 +9074,62 @@ class _AddDouyinCreatorDialogState
     }
   }
 
-  void _sessionReadFailed(String message) {
+  void _sessionReadFailed(CreatorPlatform platform, String message) {
     if (!mounted) return;
     setState(() {
-      _cookie = '';
+      _cookies[platform] = '';
       _error = message;
     });
   }
 
-  Future<void> _disconnectChannel() async {
+  Future<void> _disconnectChannel(CreatorPlatform platform) async {
     if (_checkingCookie || _busy) return;
     setState(() {
       _checkingCookie = true;
       _error = null;
     });
     try {
-      await DouyinWebViewEnvironment.shared.clearLogin();
+      if (platform == CreatorPlatform.xiaohongshu) {
+        await XhsChannelAuthorization.requireConfirmation();
+      }
+      await CreatorWebViewEnvironment.forPlatform(platform).clearLogin();
       if (!mounted) return;
-      await _readCookies();
-      if (mounted && _cookie.isNotEmpty) {
-        setState(() => _error = '仍可读取抖音登录状态，请关闭授权页后重试。');
+      await _readCookies(only: platform);
+      if (mounted && (_cookies[platform] ?? '').isNotEmpty) {
+        setState(() => _error = '仍可读取${platform.label}登录状态，请关闭授权页后重试。');
       }
     } catch (_) {
       if (mounted) {
         setState(() {
           _checkingCookie = false;
-          _error = '无法断开抖音，请稍后重试。';
+          _error = '无法断开${platform.label}，请稍后重试。';
         });
       }
     }
   }
 
-  Future<bool> _authorize({required bool renew}) async {
-    final prior = renew ? _cookie : '';
+  Future<bool> _authorize({
+    required bool renew,
+    CreatorPlatform? platform,
+  }) async {
+    final target = platform ?? _activePlatform;
+    final prior = renew ? (_cookies[target] ?? '') : '';
     if (_error != null) setState(() => _error = null);
     final connected = await showRoundtableDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _DouyinAuthorizationDialog(priorSession: prior),
+      builder: (_) => PlatformAuthorizationDialog(
+        platform: target,
+        priorSession: prior,
+        debugOnLoginPageLoaded: CreatorRoundtablePage.debugOnLoginPageLoaded,
+      ),
     );
     if (!mounted) return false;
-    await _readCookies();
-    if (!mounted || connected != true || _cookie.isEmpty) return false;
+    await _readCookies(only: target);
+    if (!mounted || connected != true || _unverifiedSessions.contains(target) ||
+        (_cookies[target] ?? '').isEmpty) {
+      return false;
+    }
     if (widget.resumeSync) {
       Navigator.of(context).pop();
     }
@@ -9358,36 +9141,44 @@ class _AddDouyinCreatorDialogState
     setState(() {
       _busy = true;
       _error = null;
-      _readStep = DouyinReadStep.checking;
+      _readStep = CreatorReadStep.checking;
       _setupStep = null;
       _showSetupDetails = null;
       _readMessage = null;
     });
     try {
-      final link = DouyinCreatorService.normalizeLink(_link.text);
-      if (refreshSession) await _readCookies();
-      if (!mounted || (Platform.isWindows && _error != null)) return;
-      if (_cookie.isEmpty) {
-        await _authorizeForRead(renew: false);
-        if (!mounted || !widget.studio || _cookie.isEmpty || _error != null) {
+      final (:platform, :link) = normalizeCreatorLink(_link.text);
+      if (refreshSession) await _readCookies(only: platform);
+      if (!mounted || _unverifiedSessions.contains(platform) ||
+          (Platform.isWindows && _error != null)) {
+        return;
+      }
+      final activeCookie = _cookies[platform] ?? '';
+      if (activeCookie.isEmpty) {
+        await _authorizeForRead(renew: false, platform: platform);
+        if (!mounted ||
+            !widget.studio ||
+            (_cookies[platform] ?? '').isEmpty ||
+            _error != null) {
           return;
         }
       }
-      final result = await _service.read(
-        cookie: _cookie,
+      final result = await _serviceFor(platform).read(
+        cookie: _cookies[platform] ?? '',
         link: link,
         onStatus: (step, message) {
           if (!mounted) return;
           setState(() {
             _readStep = step;
             _readMessage = message;
-            if (step.index > DouyinReadStep.preparing.index &&
-                step.index < DouyinReadStep.reading.index) {
+            if (step.index > CreatorReadStep.preparing.index &&
+                step.index < CreatorReadStep.reading.index) {
               _setupStep = step;
             }
           });
         },
       );
+      result['channel'] = platform.id;
       LocalRow? existingCreator;
       ({int pages, int works})? resumableSync;
       final store = widget.store;
@@ -9396,7 +9187,9 @@ class _AddDouyinCreatorDialogState
         try {
           final profiles = await store.creatorProfiles();
           existingCreator = profiles
-              .where((row) => '${row['source_account_id'] ?? ''}' == authorId)
+              .where((row) =>
+                  '${row['source_account_id'] ?? ''}' == authorId &&
+                  CreatorPlatform.fromChannel(row['channel'] as String?) == platform)
               .firstOrNull;
           if (existingCreator != null && result['work'] == null) {
             final id = existingCreator['id'] as String;
@@ -9409,7 +9202,8 @@ class _AddDouyinCreatorDialogState
                     : null;
             if (checkpoint != null &&
                 checkpoint['author_id'] == authorId &&
-                checkpoint['next_cursor'] is int) {
+                (checkpoint['next_cursor'] is int ||
+                    checkpoint['next_cursor'] is String)) {
               resumableSync = (
                 pages: (checkpoint['cursors'] as List?)?.length ?? 0,
                 works: (checkpoint['works'] as Map?)?.length ?? 0,
@@ -9422,17 +9216,17 @@ class _AddDouyinCreatorDialogState
       }
       if (mounted) {
         setState(() {
-          _readStep = DouyinReadStep.reading;
+          _readStep = CreatorReadStep.reading;
           _result = result;
           _existingCreator = existingCreator;
           _resumableSync = resumableSync;
           _showAllPreviewWorks = false;
         });
       }
-    } on DouyinCreatorException catch (error) {
+    } on CreatorChannelException catch (error) {
       if (!mounted) return;
       if (error.requiresLogin) {
-        await _authorizeForRead(renew: true);
+        await _authorizeForRead(renew: true, platform: _activePlatform);
       } else {
         setState(() => _error = error.message);
       }
@@ -9445,32 +9239,37 @@ class _AddDouyinCreatorDialogState
     }
   }
 
-  Future<void> _authorizeForRead({required bool renew}) async {
+  Future<void> _authorizeForRead({
+    required bool renew,
+    required CreatorPlatform platform,
+  }) async {
     setState(() {
-      _readStep = DouyinReadStep.checking;
-      _readMessage = '请完成抖音授权。';
+      _readStep = CreatorReadStep.checking;
+      _readMessage = '请完成${platform.label}授权。';
     });
-    final authorized = await _authorize(renew: renew);
+    final authorized = await _authorize(renew: renew, platform: platform);
     if (!mounted) return;
     setState(() {
       if (authorized) {
         _error = null;
         _readMessage = widget.studio ? '已授权，点击「识别博主」继续。' : '已授权，点击「读取作品」继续。';
       } else {
-        _error = '请在应用窗口中登录抖音后再读取。';
+        _error = '请在应用窗口中登录${platform.label}后再读取。';
       }
     });
   }
 
   Widget _readTimeline() {
     final current = _readStep!;
+    final platform = _linkPlatform;
+    final label = platform?.label;
     final setup = _setupStep;
     final finished = !_busy &&
         _error == null &&
-        current == DouyinReadStep.reading &&
+        current == CreatorReadStep.reading &&
         _result != null;
-    final setupState = _readState(DouyinReadStep.preparing,
-        until: DouyinReadStep.dependencies);
+    final setupState = _readState(CreatorReadStep.preparing,
+        until: CreatorReadStep.dependencies);
     final hasDetails = setup != null;
     final expanded = _showSetupDetails ??
         (setupState == CreatorTaskState.running ||
@@ -9479,46 +9278,47 @@ class _AddDouyinCreatorDialogState
     return CreatorTaskTimeline(
       steps: [
         CreatorTaskStep(
-          '检查链接和抖音登录状态',
-          _readState(DouyinReadStep.checking),
-          message: _timelineMessage(DouyinReadStep.checking),
+          label == null ? '检查链接' : '检查链接和$label登录状态',
+          _readState(CreatorReadStep.checking),
+          message: _timelineMessage(CreatorReadStep.checking),
         ),
-        CreatorTaskStep(
-          setupState == CreatorTaskState.done ? '抖音组件已就绪' : '准备抖音解析组件',
-          setupState,
-          message: current == DouyinReadStep.preparing ||
-                  (setupState == CreatorTaskState.failed && !showDetails)
-              ? _error ?? _readMessage
-              : null,
-          toggleDetails: hasDetails
-              ? () => setState(() => _showSetupDetails = !expanded)
-              : null,
-          detailsExpanded: showDetails,
-          details: hasDetails
-              ? CreatorTaskTimeline(steps: [
-                  for (final (step, label) in const [
-                    (DouyinReadStep.installationTool, '安装工具'),
-                    (DouyinReadStep.localEnvironment, '本机环境'),
-                    (DouyinReadStep.dependencies, '抖音解析依赖'),
+        if (platform == CreatorPlatform.douyin)
+          CreatorTaskStep(
+            setupState == CreatorTaskState.done ? '抖音组件已就绪' : '准备抖音解析组件',
+            setupState,
+            message: current == CreatorReadStep.preparing ||
+                    (setupState == CreatorTaskState.failed && !showDetails)
+                ? _error ?? _readMessage
+                : null,
+            toggleDetails: hasDetails
+                ? () => setState(() => _showSetupDetails = !expanded)
+                : null,
+            detailsExpanded: showDetails,
+            details: hasDetails
+                ? CreatorTaskTimeline(steps: [
+                    for (final (step, label) in const [
+                      (CreatorReadStep.installationTool, '安装工具'),
+                      (CreatorReadStep.localEnvironment, '本机环境'),
+                      (CreatorReadStep.dependencies, '抖音解析依赖'),
+                    ])
+                      CreatorTaskStep(
+                        label,
+                        _readState(step),
+                        message: _timelineMessage(step),
+                      ),
                   ])
-                    CreatorTaskStep(
-                      label,
-                      _readState(step),
-                      message: _timelineMessage(step),
-                    ),
-                ])
-              : null,
-        ),
+                : null,
+          ),
         CreatorTaskStep(
           finished ? '已读取博主和作品' : '读取博主和作品',
-          finished ? CreatorTaskState.done : _readState(DouyinReadStep.reading),
-          message: finished ? null : _timelineMessage(DouyinReadStep.reading),
+          finished ? CreatorTaskState.done : _readState(CreatorReadStep.reading),
+          message: finished ? null : _timelineMessage(CreatorReadStep.reading),
         ),
       ],
     );
   }
 
-  CreatorTaskState _readState(DouyinReadStep step, {DouyinReadStep? until}) {
+  CreatorTaskState _readState(CreatorReadStep step, {CreatorReadStep? until}) {
     final current = _readStep!.index;
     if (current < step.index) return CreatorTaskState.waiting;
     if (current > (until ?? step).index) return CreatorTaskState.done;
@@ -9526,13 +9326,16 @@ class _AddDouyinCreatorDialogState
     return _busy ? CreatorTaskState.running : CreatorTaskState.paused;
   }
 
-  String? _timelineMessage(DouyinReadStep step) =>
+  String? _timelineMessage(CreatorReadStep step) =>
       _readStep == step ? _error ?? _readMessage : null;
 
   @override
   void dispose() {
-    _service.close();
-    _cookie = '';
+    for (final service in _services.values) {
+      service.close();
+    }
+    _services.clear();
+    _cookies.clear();
     _link.dispose();
     super.dispose();
   }
@@ -9577,7 +9380,7 @@ class _AddDouyinCreatorDialogState
                     key: const ValueKey('roundtable-add-link'),
                     controller: _link,
                     enabled: !_busy,
-                    hintText: '粘贴抖音作品、博主主页链接或分享文本',
+                    hintText: _creatorLinkHint,
                     onSubmitted: (_) => _read()),
                 if (_readStep != null)
                   Padding(
@@ -9594,7 +9397,7 @@ class _AddDouyinCreatorDialogState
           FilledButton(
               style: _creatorManagementActionStyle,
               onPressed: _busy ? null : _read,
-              child: Text(_error != null && _readStep != DouyinReadStep.checking
+              child: Text(_error != null && _readStep != CreatorReadStep.checking
                   ? '重试'
                   : '读取作品')),
         ],
@@ -9622,12 +9425,16 @@ class _AddDouyinCreatorDialogState
                   children: [
                     Row(children: [
                       Expanded(
-                          child: Text(_cookie.isEmpty ? '尚未登录抖音' : '已登录抖音')),
+                          child: Text(_cookie.isEmpty
+                              ? '尚未登录${_activePlatform.label}'
+                              : '已登录${_activePlatform.label}')),
                       TextButton(
                           style: _creatorManagementActionStyle,
                           onPressed: _busy
                               ? null
-                              : () => _authorize(renew: _cookie.isNotEmpty),
+                              : () => _authorize(
+                                  renew: _cookie.isNotEmpty,
+                                  platform: _activePlatform),
                           child: Text(_cookie.isEmpty ? '去授权' : '重新授权')),
                     ]),
                     const SizedBox(height: 8),
@@ -9637,7 +9444,7 @@ class _AddDouyinCreatorDialogState
                         key: const ValueKey('roundtable-add-link'),
                         controller: _link,
                         enabled: !_busy,
-                        hintText: '粘贴抖音作品、博主主页链接或分享文本',
+                        hintText: _creatorLinkHint,
                         onSubmitted: (_) => _read(),
                         suffixIcon: IconButton(
                             style: roundtableIconControlStyle.copyWith(
@@ -9665,7 +9472,7 @@ class _AddDouyinCreatorDialogState
                     if (_readStep != null)
                       if (_busy ||
                           _error != null ||
-                          _readStep != DouyinReadStep.reading)
+                          _readStep != CreatorReadStep.reading)
                         _readTimeline()
                       else
                         Padding(
@@ -9739,6 +9546,8 @@ class _AddDouyinCreatorDialogState
 
   Widget _studioAdd() {
     final result = _result;
+    final platform = _linkPlatform;
+    final unverified = _unverifiedSessions.contains(platform);
     final reading = result == null;
     final posts = (result?['posts'] as List?)
             ?.whereType<Map<String, dynamic>>()
@@ -9807,42 +9616,43 @@ class _AddDouyinCreatorDialogState
                         onChanged: widget.onDraft,
                         maxLines: 3,
                         decoration: const InputDecoration(
-                            hintText: '粘贴抖音链接，或直接粘贴整段分享文案')),
-                    const SizedBox(height: 7),
-                    Row(children: [
-                      Image.asset(
-                          ClientAssets.path(
-                              'assets/images/creator_roundtable_douyin.png'),
-                          width: 22),
-                      const SizedBox(width: 8),
-                      const Text('抖音'),
-                      const SizedBox(width: 9),
-                      Expanded(
-                          child: Text(
-                              _checkingCookie
-                                  ? '检查中…'
-                                  : _cookie.isNotEmpty
-                                      ? '已授权'
-                                      : '首次使用需要登录，链接会保留',
-                              style: _caption.copyWith(
-                                  color: _cookie.isNotEmpty
-                                      ? _mint
-                                      : RoundtablePalette.warningInk))),
-                      if (_cookie.isNotEmpty)
-                        TextButton(
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    await showRoundtableDialog<void>(
-                                        context: context,
-                                        builder: (_) =>
-                                            const _AddDouyinCreatorDialog(
-                                                channelOnly: true,
-                                                studio: true));
-                                    if (mounted) await _readCookies();
-                                  },
-                            child: const Text('管理授权  ›'))
-                    ]),
+                            hintText: _creatorLinkHint)),
+                    if (platform != null) ...[
+                      const SizedBox(height: 7),
+                      Row(children: [
+                        roundtablePlatformIcon(platform, 22),
+                        const SizedBox(width: 8),
+                        Text(platform.label),
+                        const SizedBox(width: 9),
+                        Expanded(
+                            child: Text(
+                                _checkingCookie
+                                    ? '检查中…'
+                                    : unverified
+                                        ? '暂无法验证登录状态'
+                                        : _cookie.isNotEmpty
+                                            ? '已授权'
+                                            : '首次使用需要登录，链接会保留',
+                                style: _caption.copyWith(
+                                    color: _cookie.isNotEmpty
+                                        ? _mint
+                                        : RoundtablePalette.warningInk))),
+                        if (_cookie.isNotEmpty)
+                          TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () async {
+                                      await showRoundtableDialog<void>(
+                                          context: context,
+                                          builder: (_) =>
+                                              const _AddDouyinCreatorDialog(
+                                                  channelOnly: true,
+                                                  studio: true));
+                                      if (mounted) await _readCookies();
+                                    },
+                              child: const Text('管理授权  ›'))
+                      ]),
+                    ],
                     if (_readStep != null) _readTimeline(),
                   ] else ...[
                     if (choose) ...[
@@ -9890,8 +9700,8 @@ class _AddDouyinCreatorDialogState
                           onPressed: _busy || _checkingCookie ? null : _read,
                           child: Text(_busy
                               ? '正在识别…'
-                              : _cookie.isEmpty
-                                  ? '登录抖音并继续'
+                              : platform != null && !unverified && _cookie.isEmpty
+                                  ? '登录${platform.label}并继续'
                                   : '识别博主  →'))
                     else
                       FilledButton(
@@ -9907,14 +9717,17 @@ class _AddDouyinCreatorDialogState
 
   Widget _channels() {
     final theme = Theme.of(context);
-    final connected = _cookie.isNotEmpty;
     const channels = [
-      ('抖音', 'douyin.png'),
-      ('小红书', 'red.svg'),
-      ('公众号', 'official.png'),
-      ('视频号', 'channels.png'),
-      ('哔哩哔哩', 'bilibili.svg'),
-      ('微博', 'weibo.png'),
+      ('抖音', 'douyin.png', CreatorPlatform.douyin),
+      ('小红书', 'red.svg', CreatorPlatform.xiaohongshu),
+      ('公众号', 'official.png', null),
+      ('视频号', 'channels.png', null),
+      ('哔哩哔哩', 'bilibili.svg', null),
+      ('微博', 'weibo.png', null),
+    ];
+    final connectedPlatforms = [
+      for (final p in CreatorPlatform.values)
+        if ((_cookies[p] ?? '').isNotEmpty) p,
     ];
     return UiContentDialog(
       size: UiDialogSize.compact,
@@ -9935,13 +9748,20 @@ class _AddDouyinCreatorDialogState
                 itemCount: channels.length,
                 separatorBuilder: (_, __) => const Divider(height: 1),
                 itemBuilder: (context, index) {
-                  final (name, file) = channels[index];
+                  final (name, file, platform) = channels[index];
                   final asset = ClientAssets.path(
                       'assets/images/creator_roundtable_$file');
-                  final available = index == 0;
-                  final badge = available
-                      ? (_checkingCookie ? '检查中…' : (connected ? '已授权' : '未授权'))
-                      : '暂未开放';
+                  final available = platform != null;
+                  final connected =
+                      platform != null && (_cookies[platform] ?? '').isNotEmpty;
+                  final unverified = _unverifiedSessions.contains(platform);
+                  final badge = switch ((available, _checkingCookie, unverified, connected)) {
+                    (false, _, _, _) => '暂未开放',
+                    (_, true, _, _) => '检查中…',
+                    (_, _, true, _) => '待验证',
+                    (_, _, _, true) => '已授权',
+                    _ => '未授权',
+                  };
                   const iconSize = 29.0;
                   final fallback = SizedBox.square(
                     dimension: iconSize,
@@ -10008,8 +9828,17 @@ class _AddDouyinCreatorDialogState
                             style: _creatorManagementActionStyle,
                             onPressed: _busy || _checkingCookie
                                 ? null
-                                : () => _authorize(renew: connected),
-                            child: Text(connected ? '重新授权' : '去授权'),
+                                : unverified
+                                    ? () async {
+                                        setState(() {
+                                          _checkingCookie = true;
+                                          _error = null;
+                                        });
+                                        await _readCookies(only: platform);
+                                      }
+                                    : () => _authorize(
+                                        renew: connected, platform: platform),
+                            child: Text(unverified ? '重试' : connected ? '重新授权' : '去授权'),
                           ),
                         ],
                       ],
@@ -10022,11 +9851,11 @@ class _AddDouyinCreatorDialogState
               Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
             const Divider(height: 16),
             Row(children: [
-              if (connected)
+              for (final p in connectedPlatforms)
                 TextButton(
                     style: _creatorManagementActionStyle,
-                    onPressed: _disconnectChannel,
-                    child: const Text('断开抖音')),
+                    onPressed: () => _disconnectChannel(p),
+                    child: Text('断开${p.label}')),
               const Spacer(),
               FilledButton(
                   style: _creatorManagementActionStyle,
@@ -10046,7 +9875,7 @@ class _AddDouyinCreatorDialogState
     final name = '${author['name'] ?? ''}'.trim();
     final bio = '${author['bio'] ?? ''}'.trim();
     final work = result['work'] as Map?;
-    final hasMoreProfileWorks = work == null && result['next_cursor'] is int;
+    final hasMoreProfileWorks = work == null && result['next_cursor'] != null;
     final totalAuthorWorks = (author['works'] as num?)?.toInt() ?? 0;
     final works = work == null
         ? (result['posts'] as List? ?? const []).whereType<Map>().toList()
@@ -10082,7 +9911,7 @@ class _AddDouyinCreatorDialogState
                     children: [
                       Flexible(
                         child: Text(
-                          name.isEmpty ? '抖音博主' : name,
+                          name.isEmpty ? '${_activePlatform.label}博主' : name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium?.copyWith(
@@ -10157,10 +9986,10 @@ class _AddDouyinCreatorDialogState
                 Expanded(
                   child: Text(
                     _resumableSync != null
-                        ? '该博主已在圆桌中，检测到上次同步断点（已读 ${_resumableSync!.pages} 页 · ${_resumableSync!.works} 条），将自动从断点续拉剩余作品并增量蒸馏。'
+                        ? '该博主已在圆桌中，检测到上次同步断点（已读 ${_resumableSync!.pages} 页 · ${_resumableSync!.works} 条），将从断点继续同步。会复用符合条件的提炼结果。'
                         : work == null
-                            ? '该博主已在圆桌中，不会重复创建席位；将增量补充新作品并更新专家知识。'
-                            : '该博主已在圆桌中，不会重复创建席位；将向该博主补充这条作品并增量更新知识。',
+                            ? '该博主已在圆桌中。补充新作品后，会复用符合条件的提炼结果并更新知识。'
+                            : '该博主已在圆桌中。补充这条作品后，会复用符合条件的提炼结果并更新知识。',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: RoundtablePalette.selectedInk,
                       height: 1.4,

@@ -4,9 +4,10 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_platform.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_channel_adapter.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_runtime_sources.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_runtime.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_service.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/channels/douyin/douyin_creator_runtime.dart';
 
 // Widget tests install an HTTP 400 stub. Only the opt-in installation test
 // should download the real components.
@@ -14,7 +15,7 @@ class _RuntimeHttpOverrides extends HttpOverrides {}
 
 void main() {
   testWidgets('抖音读取串行，429 后退避并可取消等待中的任务', (tester) async {
-    final queue = DouyinReadQueue(now: tester.binding.clock.now);
+    final queue = CreatorReadQueue(CreatorPlatform.douyin, now: tester.binding.clock.now);
     final firstRead = Completer<void>();
     final cancelFirst = Completer<void>();
     final cancelSecond = Completer<void>();
@@ -27,7 +28,7 @@ void main() {
       events.add('读取 A');
       if (++attempts == 1) {
         await firstRead.future;
-        throw const DouyinCreatorException('限流',
+        throw const CreatorChannelException('限流',
             code: 'rate_limited', retryAfter: Duration(seconds: 12));
       }
       return 'A';
@@ -37,7 +38,7 @@ void main() {
       return 'B';
     }, cancelled: cancelSecond.future, onWait: messages.add);
     final cancelled =
-        expectLater(second, throwsA(isA<DouyinCreatorException>()));
+        expectLater(second, throwsA(isA<CreatorChannelException>()));
     final third = queue.read(() async {
       events.add('读取 C');
       return 'C';
@@ -66,16 +67,16 @@ void main() {
   });
 
   testWidgets('同一请求连续两次限流后停止，下一任务继续等待', (tester) async {
-    final queue = DouyinReadQueue(now: tester.binding.clock.now);
+    final queue = CreatorReadQueue(CreatorPlatform.douyin, now: tester.binding.clock.now);
     final cancel = Completer<void>();
     var attempts = 0;
     var following = 0;
     final failed = expectLater(
       queue.read(() async {
         attempts++;
-        throw const DouyinCreatorException('限流', code: 'rate_limited');
+        throw const CreatorChannelException('限流', code: 'rate_limited');
       }, cancelled: cancel.future, onWait: (_) {}),
-      throwsA(isA<DouyinCreatorException>()),
+      throwsA(isA<CreatorChannelException>()),
     );
     final next = queue.read(() async => ++following,
         cancelled: cancel.future, onWait: (_) {});
@@ -95,19 +96,19 @@ void main() {
   });
 
   testWidgets('超过一分钟的 Retry-After 停止运行并拒绝立即重发', (tester) async {
-    final queue = DouyinReadQueue(now: tester.binding.clock.now);
+    final queue = CreatorReadQueue(CreatorPlatform.douyin, now: tester.binding.clock.now);
     final cancel = Completer<void>();
     var attempts = 0;
     Future<void> read() => queue.read(() async {
           attempts++;
-          throw const DouyinCreatorException('限流',
+          throw const CreatorChannelException('限流',
               code: 'rate_limited', retryAfter: Duration(minutes: 5));
         }, cancelled: cancel.future, onWait: (_) {});
 
-    final first = expectLater(read(), throwsA(isA<DouyinCreatorException>()));
+    final first = expectLater(read(), throwsA(isA<CreatorChannelException>()));
     await tester.pump();
     await first;
-    final second = expectLater(read(), throwsA(isA<DouyinCreatorException>()));
+    final second = expectLater(read(), throwsA(isA<CreatorChannelException>()));
     await tester.pump();
     await second;
     expect(attempts, 1);
@@ -120,7 +121,7 @@ void main() {
     addTearDown(() => directory.delete(recursive: true));
     final adapter = await File('assets/tools/douyin_creator.py').readAsString();
     final progress = <String>[];
-    void record(DouyinReadStep step, String message) => progress.add(message);
+    void record(CreatorReadStep step, String message) => progress.add(message);
     final results = await HttpOverrides.runWithHttpOverrides(
       () => Future.wait([
         DouyinCreatorRuntime(supportDirectory: directory)

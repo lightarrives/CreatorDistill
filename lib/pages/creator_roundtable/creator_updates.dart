@@ -7,11 +7,12 @@ typedef CreatorUpdates = ({
 
 /// Published timestamps in the archive are milliseconds. Douyin returns
 /// seconds, and pinned older works can occur on the first page.
-Future<CreatorUpdates> detectCreatorUpdates({
+Future<CreatorUpdates> detectCreatorUpdates<C extends Object>({
   required String authorId,
   required List<LocalRow> local,
-  required Future<Map<String, dynamic>> Function(int, int) fetch,
+  required Future<Map<String, dynamic>> Function(C, int) fetch,
   required Duration Function(int) delay,
+  Object initialCursor = 0,
   int? pendingSince,
 }) async {
   final known = local.map((w) => w['source_work_id']).toSet();
@@ -20,33 +21,48 @@ Future<CreatorUpdates> detectCreatorUpdates({
     (v, w) => math.max(v, ((w['published_at'] as num?) ?? 0) ~/ 1000),
   );
   final since = pendingSince == null ? newest : math.min(newest, pendingSince);
-  final result = await collectDouyinWorks(
+  // Decide which undated cards are new before the collector sorts by date/ID.
+  final undated = <String, Map<String, dynamic>>{};
+  var reachedArchive = false;
+  final result = await collectCreatorWorks(
     authorId: authorId,
+    initialCursor: initialCursor,
     pageDelay: delay,
     fetch: (cursor, count) async {
-      final page = await fetch(cursor, count);
+      final page = await fetch(cursor as C, count);
       final posts = page['posts'];
-      if (posts is List &&
-          (since == 0 ||
-              posts.isEmpty ||
-              posts.whereType<Map>().any(
-                    (p) =>
-                        p['pinned'] != true &&
-                        p['published_at'] is num &&
-                        (p['published_at'] as num) < since,
-                  ))) {
-        return {...page, 'next_cursor': null};
+      if (posts is List) {
+        var stop = posts.isEmpty || (since == 0 && local.isEmpty);
+        for (final post in posts.whereType<Map<String, dynamic>>()) {
+          final id = post['id'];
+          if (id is! String || post['pinned'] == true) continue;
+          final time = post['published_at'];
+          if (known.contains(id)) {
+            reachedArchive = true;
+            if (since == 0 || time == 0) stop = true;
+          } else if (!reachedArchive && time == 0) {
+            undated.putIfAbsent(id, () => post);
+          }
+          if (time is num && time > 0 && time < since) {
+            reachedArchive = true;
+            stop = true;
+          }
+        }
+        if (stop) return {...page, 'next_cursor': null};
       }
       return page;
     },
   );
   return (
     author: result.author,
-    works: result.works
-        .where(
-          (p) => !known.contains(p['id']) && (p['published_at'] as num) >= since,
-        )
-        .toList(),
+    works: [
+      for (final post in result.works)
+        if (!known.contains(post['id']) &&
+            (post['published_at'] as num) > 0 &&
+            (post['published_at'] as num) >= since)
+          post,
+      ...undated.values,
+    ],
   );
 }
 
@@ -68,24 +84,21 @@ extension _UpdateChecks on _CreatorRoundtablePageState {
     }
     final targets = creators
         .where(
-          (c) => c['channel'] == 'douyin' && c['source_account_id'] is String,
+          (c) =>
+              CreatorPlatform.isSupportedChannel(c['channel']) &&
+              c['source_account_id'] is String,
         )
         .toList();
     if (targets.isEmpty) return;
     _redraw(() => _checking.addAll(targets.map((c) => c['id'] as String)));
     var failed = 0, found = 0;
+    final unavailable = <CreatorPlatform, String>{};
+    var reconnect = false;
     try {
-      final cookie = await ref.read(creatorDouyinSessionProvider)();
-      if (!mounted) return;
-      if (cookie.isEmpty) {
-        onFailure?.call('请连接抖音后重试。');
-        if (!automatic) await _configureChannel();
-        return;
-      }
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       final wait = ref.read(creatorDouyinPagePauseProvider);
-      final make = ref.read(creatorDouyinAdapterProvider);
+      final sessions = <CreatorPlatform, String>{};
       for (final c in targets) {
         if (!mounted) return;
         final id = c['id'] as String;
@@ -93,14 +106,40 @@ extension _UpdateChecks on _CreatorRoundtablePageState {
             _backgroundImports[c['source_account_id']]?.status.value.stage.inProgress == true) {
           continue;
         }
-        final reader = make();
+        final platform = CreatorPlatform.fromChannel(c['channel'] as String?);
+        if (!sessions.containsKey(platform) &&
+            !unavailable.containsKey(platform)) {
+          try {
+            final session = await readCreatorPlatformSession(ref, platform);
+            if (session.isEmpty) {
+              unavailable[platform] = '请连接${platform.label}后重试。';
+              reconnect = true;
+            } else {
+              sessions[platform] = session;
+            }
+          } on XhsSessionCheckException catch (error) {
+            unavailable[platform] = error.message;
+          } on PlatformWebViewException catch (error) {
+            unavailable[platform] = error.message;
+          } catch (_) {
+            unavailable[platform] = '无法读取${platform.label}登录状态，请重试。';
+          }
+        }
+        if (!mounted) return;
+        final cookie = sessions[platform];
+        if (cookie == null) {
+          failed++;
+          continue;
+        }
+        final reader = createCreatorPlatformAdapter(ref, platform);
         _updateReaders.add(reader);
         try {
           final authorId = c['source_account_id'] as String;
           final local = await store.creatorWorks(id);
           if (!mounted) return;
-          final result = await detectCreatorUpdates(
+          final result = await detectCreatorUpdates<Object>(
             authorId: authorId,
+            initialCursor: platform == CreatorPlatform.xiaohongshu ? '' : 0,
             local: local,
             pendingSince: prefs.getInt(_pendingKey(id)),
             delay: wait,
@@ -116,11 +155,11 @@ extension _UpdateChecks on _CreatorRoundtablePageState {
           _redraw(() => _updates[id] = result);
           found += result.works.length;
           if (result.works.isEmpty) await prefs.remove(_pendingKey(id));
-        } on DouyinCreatorException catch (e) {
+        } on CreatorChannelException catch (e) {
           if (e.requiresLogin) {
-            onFailure?.call(e.message);
-            if (mounted && !automatic) await _configureChannel();
-            return;
+            sessions.remove(platform);
+            unavailable[platform] = e.message;
+            reconnect = true;
           }
           failed++;
         } catch (_) {
@@ -130,9 +169,14 @@ extension _UpdateChecks on _CreatorRoundtablePageState {
           _updateReaders.remove(reader);
         }
       }
-      if (failed > 0) onFailure?.call('检查失败，请稍后重试。');
+      if (failed > 0) {
+        onFailure?.call(unavailable.values.firstOrNull ?? '检查失败，请稍后重试。');
+      }
+      if (mounted && !automatic && reconnect) await _configureChannel();
       if (!mounted || automatic || quiet) return;
-      if (review && found > 0) {
+      if (unavailable.isNotEmpty && found == 0) {
+        _showNotice(unavailable.values.join(' '));
+      } else if (review && found > 0) {
         await _reviewUpdates(store, targets.single, model);
       } else {
         final message = found > 0
@@ -143,8 +187,8 @@ extension _UpdateChecks on _CreatorRoundtablePageState {
         _showNotice(failed > 0 ? "$message · $failed 位检查失败，请稍后重试" : message);
       }
     } catch (_) {
-      onFailure?.call('检查失败，请检查抖音授权或网络。');
-      if (!automatic && !quiet) _showNotice('检查失败，请检查抖音授权或网络。');
+      onFailure?.call('检查失败，请检查平台授权或网络。');
+      if (!automatic && !quiet) _showNotice('检查失败，请检查平台授权或网络。');
     } finally {
       if (mounted) _redraw(_checking.clear);
     }

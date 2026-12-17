@@ -13,7 +13,7 @@ import 'creator_component_installer.dart';
 import 'creator_expert_workflow.dart';
 import 'creator_runtime_sources.dart';
 import 'creator_transcription_runtime.dart';
-import 'douyin_creator_runtime.dart';
+import 'channels/douyin/douyin_creator_runtime.dart';
 
 enum VideoAudioTrack {
   original('视频原声', 'original'),

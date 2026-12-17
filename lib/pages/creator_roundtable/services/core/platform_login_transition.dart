@@ -1,39 +1,38 @@
 import 'package:flutter/foundation.dart';
 
-import 'douyin_webview_environment.dart';
-
-bool isDouyinSessionName(String name) =>
-    name == 'sessionid' || name == 'sessionid_ss';
-
-bool isDouyinSessionValue(String value) {
-  const deleted = {'', '0', '-1', 'deleted', 'expired', 'null', 'undefined'};
-  return !deleted.contains(value.toLowerCase()) &&
-      !value.contains(RegExp(r'[\s;"]'));
-}
+import 'creator_platform.dart';
+import 'platform_webview_env.dart';
 
 /// Keep session identifiers in memory only, for the lifetime of one dialog.
-class DouyinLoginTransition {
-  DouyinLoginTransition(String prior) : _previous = _ids(prior);
+class PlatformLoginTransition {
+  PlatformLoginTransition(
+    String prior, {
+    CreatorPlatform platform = CreatorPlatform.douyin,
+  })  : _spec = platform.spec,
+        _previous = _extractIds(prior, platform.spec);
 
+  final CreatorPlatformSpec _spec;
   final Set<String> _previous;
   Set<String> _candidate = {};
   DateTime? _firstSeen;
   bool _ready = false;
   bool _stable = false;
 
-  static Set<String> _ids(String header) {
+  static Set<String> _extractIds(String header, CreatorPlatformSpec spec) {
     final result = <String>{};
     for (final pair in header.split(';')) {
       final separator = pair.indexOf('=');
       if (separator < 1 ||
-          !isDouyinSessionName(pair.substring(0, separator).trim())) {
+          !spec.isSessionCookieName(pair.substring(0, separator).trim())) {
         continue;
       }
       final value = pair.substring(separator + 1).trim();
-      if (isDouyinSessionValue(value)) result.add(value);
+      if (CreatorPlatformSpec.isValidSessionValue(value)) result.add(value);
     }
     return result;
   }
+
+  Set<String> _ids(String header) => _extractIds(header, _spec);
 
   Future<void> prepare({
     required bool renew,
@@ -47,7 +46,7 @@ class DouyinLoginTransition {
       _previous.addAll(_ids(await read()));
       await clear();
       if ((await read()).isNotEmpty) {
-        throw const DouyinWebViewException('旧账号仍处于登录状态，请重试。');
+        throw const PlatformWebViewException('旧账号仍处于登录状态，请重试。');
       }
     }
     _ready = true;
@@ -78,4 +77,9 @@ class DouyinLoginTransition {
   }
 
   bool matches(String header) => _stable && setEquals(_candidate, _ids(header));
+
+  bool sameSession(String first, String second) {
+    final ids = _ids(first);
+    return ids.isNotEmpty && setEquals(ids, _ids(second));
+  }
 }

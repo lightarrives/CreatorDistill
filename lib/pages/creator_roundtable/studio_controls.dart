@@ -14,7 +14,7 @@ Widget _brandLogo(double size) => Image.asset(
     );
 
 enum _GuideAction {
-  add(Icons.person_add_alt, '添加博主', '粘贴抖音主页或作品链接，开始蒸馏'),
+  add(Icons.person_add_alt, '添加博主', '粘贴抖音或小红书链接，开始蒸馏'),
   authorize(Icons.link, '平台授权', '登录抖音或重新连接账号'),
   seats(Icons.chair_outlined, '调整席位',
       '选择圆桌上展示的博主，最多 $creatorRoundtableMaxSeats 位',
@@ -198,7 +198,7 @@ class _StudioWelcome extends StatelessWidget {
                           letterSpacing: 2,
                           height: 1.3)),
                   SizedBox(height: 9 * scale),
-                  Text('从一条抖音链接开始，把博主的作品变成可以对话的知识。',
+                  Text('用抖音或小红书链接添加博主，即可围绕作品提问。',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                           color: const Color(0xffd6dfe9),
@@ -236,7 +236,7 @@ class _StudioWelcome extends StatelessWidget {
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,
                               focusedBorder: InputBorder.none,
-                              hintText: '粘贴抖音主页或作品链接',
+                              hintText: '粘贴抖音或小红书主页、作品链接',
                               hintStyle: TextStyle(
                                   fontSize: 15 * scale, color: Colors.white70)),
                         ),

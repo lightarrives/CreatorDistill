@@ -14,6 +14,7 @@ import 'package:zhiban_ui/widgets/ui_sheet_header.dart';
 
 import '../local_workspace/services/local_workspace_store.dart';
 import 'creator_roundtable_controls.dart';
+import 'services/core/creator_platform.dart';
 import 'creator_roundtable_style.dart';
 import 'services/creator_expert_workflow.dart';
 import 'services/creator_subtitles.dart';
@@ -1838,7 +1839,7 @@ class _RoundtableCitationsState extends State<_RoundtableCitations> {
       return;
     }
     final url = Uri.tryParse('${source['url']}');
-    if (url?.scheme == 'https' && url?.host == 'www.douyin.com') {
+    if (CreatorPlatformSpec.isAllowedSourceWorkUrl(url)) {
       launchUrl(url!, mode: LaunchMode.externalApplication);
     }
   }

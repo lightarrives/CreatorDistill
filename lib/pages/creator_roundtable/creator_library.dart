@@ -93,16 +93,22 @@ extension _CreatorLibrary on _CreatorRoundtablePageState {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      if (creator['channel'] == 'douyin')
-                        Row(
-                          children: [
-                            _creatorDouyinMark(14),
-                            const Text(
-                              '  抖音',
-                              style: TextStyle(fontSize: 11, color: _recordInk),
-                            ),
-                          ],
-                        ),
+                      if (CreatorPlatform.isSupportedChannel(
+                          creator['channel']))
+                        Builder(builder: (_) {
+                          final platform = CreatorPlatform.fromChannel(
+                              creator['channel'] as String?);
+                          return Row(
+                            children: [
+                              roundtablePlatformIcon(platform, 14),
+                              Text(
+                                '  ${platform.label}',
+                                style: const TextStyle(
+                                    fontSize: 11, color: _recordInk),
+                              ),
+                            ],
+                          );
+                        }),
                     ],
                   ),
                 ),
@@ -150,7 +156,7 @@ extension _CreatorLibrary on _CreatorRoundtablePageState {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                if (creator['channel'] == 'douyin')
+                if (CreatorPlatform.isSupportedChannel(creator['channel']))
                   Flexible(
                     child: FutureBuilder<_CreatorRailJobs>(
                       future: _readCreatorRailJobs(store, id),

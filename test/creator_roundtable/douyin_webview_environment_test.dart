@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_webview_environment.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/platform_webview_env.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 // Exercise the Windows plugin's real Dart channel serialization on all hosts.
@@ -17,7 +17,7 @@ void main() {
   const cookieChannel =
       MethodChannel('com.pichillilorenzo/flutter_inappwebview_cookiemanager');
   late Directory root;
-  late DouyinWebViewEnvironment session;
+  late CreatorWebViewEnvironment session;
   late List<MethodCall> creates;
   late List<MethodCall> cookies;
   late String? version;
@@ -26,7 +26,7 @@ void main() {
   setUp(() async {
     WindowsInAppWebViewPlatform.registerWith();
     root = await Directory.systemTemp.createTemp('博主蒸馏 登录 ');
-    session = DouyinWebViewEnvironment(
+    session = CreatorWebViewEnvironment(
         isWindows: true, cacheDirectory: () async => root);
     creates = [];
     cookies = [];
@@ -80,7 +80,7 @@ void main() {
   test('WebView2 创建失败时不访问默认目录，重试可恢复', () async {
     failCreate = true;
     await expectLater(
-        session.cookies(), throwsA(isA<DouyinWebViewException>()));
+        session.cookies(), throwsA(isA<PlatformWebViewException>()));
     expect(cookies, isEmpty);
     failCreate = false;
     final environment = await session.load();
@@ -92,19 +92,19 @@ void main() {
     version = null;
     await expectLater(
         session.load(),
-        throwsA(isA<DouyinWebViewException>()
+        throwsA(isA<PlatformWebViewException>()
             .having((e) => e.message, 'message', contains('运行时'))));
     version = '130.0.0.0';
     await File.fromUri(root.uri.resolve('douyin-webview2')).create();
     await expectLater(
         session.load(),
-        throwsA(isA<DouyinWebViewException>()
+        throwsA(isA<PlatformWebViewException>()
             .having((e) => e.message, 'message', contains('写入权限'))));
     expect(creates, isEmpty);
   });
 
   test('非 Windows 平台保留系统默认环境', () async {
-    expect(await DouyinWebViewEnvironment(isWindows: false).load(), isNull);
+    expect(await CreatorWebViewEnvironment(isWindows: false).load(), isNull);
     expect(creates, isEmpty);
   });
 }

@@ -9,10 +9,15 @@ import 'package:uuid/uuid.dart';
 
 import 'creator_expert_workflow.dart';
 import 'creator_media_transcriber.dart';
+import 'channels/xiaohongshu/xhs_session_verifier.dart';
+import 'core/creator_work_collector.dart';
+import 'core/creator_channel_adapter.dart';
+import 'core/creator_platform.dart';
 import 'creator_remote_media.dart';
 import 'creator_subtitles.dart';
-import 'douyin_creator_service.dart';
+import 'channels/douyin/douyin_channel_adapter.dart';
 import 'video_covers.dart';
+import 'channels/xiaohongshu/xhs_channel_adapter.dart';
 
 part 'video_insights.dart';
 
@@ -24,7 +29,19 @@ VideoInput parseVideoLinks(String input) {
   var skipped = 0, duplicates = 0;
   for (final match in RegExp(r'https?://[^\s<>",;，。；、]+').allMatches(text)) {
     try {
-      final uri = Uri.parse(DouyinCreatorService.normalizeLink(match[0]!));
+      final raw = match[0]!;
+      final platform = CreatorPlatform.detectFromText(raw);
+      if (platform == CreatorPlatform.xiaohongshu) {
+        final normalized = XhsCreatorService.normalizeLink(raw);
+        final uri = Uri.parse(normalized);
+        if (uri.pathSegments.contains('profile')) {
+          skipped++;
+          continue;
+        }
+        if (!seen.add(normalized)) duplicates++;
+        continue;
+      }
+      final uri = Uri.parse(DouyinCreatorService.normalizeLink(raw));
       if (uri.pathSegments.any((p) => p == 'user' || p == 'note')) {
         skipped++;
         continue;
@@ -33,7 +50,7 @@ VideoInput parseVideoLinks(String input) {
           ? 'https://www.douyin.com/video/${uri.pathSegments.where((e) => e.isNotEmpty).last}'
           : uri.toString();
       if (!seen.add(link)) duplicates++;
-    } on DouyinCreatorException {
+    } on CreatorChannelException {
       skipped++;
     } on FormatException {
       skipped++;
@@ -46,6 +63,8 @@ class VideoTask {
   VideoTask(this.link, this.batch, this.index, {String? key}) : key = key ?? const Uuid().v4();
   final String link, key;
   final int batch, index;
+  CreatorPlatform get platform =>
+      CreatorPlatform.detectFromText(link) ?? CreatorPlatform.douyin;
   String title = '', author = '', status = '等待解析';
   bool busy = true, needsLogin = false;
   final info = VideoInfo();
@@ -110,6 +129,8 @@ class VideoAnalysis extends ChangeNotifier {
       required this.mediaRoots,
       required this.session,
       required this.adapter,
+      this.platformSession,
+      this.platformAdapter,
       required this.remote,
       required this.transcriber,
       required this.pause})
@@ -119,9 +140,21 @@ class VideoAnalysis extends ChangeNotifier {
   final List<Directory> mediaRoots;
   final Future<String> Function() session;
   final DouyinCreatorService Function() adapter;
+  final Future<String> Function(CreatorPlatform)? platformSession;
+  final CreatorChannelAdapter Function(CreatorPlatform)? platformAdapter;
   final CreatorRemoteMedia Function() remote;
   final CreatorMediaTranscriber Function() transcriber;
   final Duration Function() pause;
+
+  Future<String> sessionFor(CreatorPlatform platform) =>
+      platformSession != null ? platformSession!(platform) : session();
+
+  CreatorChannelAdapter adapterFor(CreatorPlatform platform) =>
+      platformAdapter != null
+          ? platformAdapter!(platform)
+          : (platform == CreatorPlatform.xiaohongshu
+              ? XhsCreatorService()
+              : adapter());
   final tasks = <VideoTask>[];
   final _cancel = CancelToken();
   bool _disposed = false;
@@ -181,7 +214,7 @@ class VideoAnalysis extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  final _readers = <DouyinCreatorService>{};
+  final _readers = <CreatorChannelAdapter>{};
   Future<void> _writes = Future.value();
   Future<void> _save(VideoTask task) {
     final write = _writes.then((_) => _write(task));
@@ -238,7 +271,7 @@ class VideoAnalysis extends ChangeNotifier {
         if (_disposed) return;
         if (!t.busy) continue;
         if (t != added.first) {
-          await waitDouyinPause(pause(), _cancel.whenCancel);
+          await waitCreatorReadPause(pause(), _cancel.whenCancel);
         }
         if (_disposed) return;
         await _process(t);
@@ -248,7 +281,7 @@ class VideoAnalysis extends ChangeNotifier {
   }
 
   Future<void> _process(VideoTask t) async {
-    final client = adapter();
+    final client = adapterFor(t.platform);
     final media = remote();
     final speech = transcriber();
     void progress(String status) {
@@ -270,9 +303,10 @@ class VideoAnalysis extends ChangeNotifier {
       t.video = video;
       if (video == null) {
         progress('正在读取视频');
-        final cookie = await session();
+        final cookie = await sessionFor(t.platform);
         if (cookie.isEmpty) {
-          throw const DouyinCreatorException('请先登录抖音', code: 'auth_required');
+          throw CreatorChannelException('请先登录${t.platform.label}',
+              code: 'auth_required');
         }
         final result =
             await client.readVideo(cookie: cookie, link: t.link, onStatus: (_, m) => progress(m));
@@ -306,9 +340,10 @@ class VideoAnalysis extends ChangeNotifier {
       }
       t.status = t.resultStatus;
     } catch (e) {
-      t.needsLogin = e is DouyinCreatorException && e.requiresLogin;
+      t.needsLogin = e is CreatorChannelException && e.requiresLogin;
       t.status = switch (e) {
-        DouyinCreatorException(:final message) => message,
+        CreatorChannelException(:final message) => message,
+        XhsSessionCheckException(:final message) => message,
         CreatorWorkflowException(:final message) => message,
         FormatException(:final message) => message,
         FileSystemException() => '无法保存，请检查存储位置和可用空间',

@@ -6,15 +6,12 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'creator_component_installer.dart';
-import 'creator_expert_workflow.dart';
-import 'creator_runtime_sources.dart';
+import '../../core/creator_channel_adapter.dart';
+import '../../creator_component_installer.dart';
+import '../../creator_expert_workflow.dart';
+import '../../creator_runtime_sources.dart';
 
 typedef DouyinRuntimePaths = ({String python, String runner, String directory});
-
-enum DouyinReadStep { checking, preparing, installationTool, localEnvironment, dependencies, reading }
-
-typedef DouyinReadProgress = void Function(DouyinReadStep step, String message);
 
 class DouyinCreatorRuntime {
   DouyinCreatorRuntime({Directory? supportDirectory})
@@ -28,7 +25,7 @@ class DouyinCreatorRuntime {
       '${support.path}/community-douyin/managed-uv${CreatorRuntimeSources.uvVersion}-py${CreatorRuntimeSources.pythonVersion}-${CreatorRuntimeSources.f2Commit}');
 
   Future<DouyinRuntimePaths> prepare(
-      String adapter, DouyinReadProgress progress) async {
+      String adapter, CreatorReadProgress progress) async {
     final support = _supportDirectory ?? await getApplicationSupportDirectory();
     final tools = toolsDirectory(support);
     final python = Platform.isWindows
@@ -45,7 +42,7 @@ class DouyinCreatorRuntime {
         _installing.remove(tools.path);
       }
     } else {
-      progress(DouyinReadStep.preparing, '正在等待组件准备完成…');
+      progress(CreatorReadStep.preparing, '正在等待组件准备完成…');
       await setup;
     }
     final digest = sha256.convert(utf8.encode(adapter));
@@ -68,12 +65,12 @@ class DouyinCreatorRuntime {
   }
 
   Future<void> _ensureInstalled(Directory support, Directory tools,
-      String python, File marker, DouyinReadProgress progress) async {
+      String python, File marker, CreatorReadProgress progress) async {
     if (await marker.exists() && await File(python).exists()) return;
     if (await marker.exists()) await marker.delete();
-    progress(DouyinReadStep.installationTool, '正在准备安装工具…');
+    progress(CreatorReadStep.installationTool, '正在准备安装工具…');
     final uv = await prepareUv(support,
-        (message) => progress(DouyinReadStep.installationTool, message));
+        (message) => progress(CreatorReadStep.installationTool, message));
     await tools.create(recursive: true);
     final environment = {
       'UV_PYTHON_INSTALL_DIR': '${tools.path}/python',
@@ -82,10 +79,10 @@ class DouyinCreatorRuntime {
       'UV_NO_MODIFY_PATH': '1',
       'UV_HTTP_TIMEOUT': '30',
     };
-    progress(DouyinReadStep.localEnvironment, '正在准备本机环境…');
+    progress(CreatorReadStep.localEnvironment, '正在准备本机环境…');
     await _runWithMirrors(
       CreatorRuntimeSources.pythonInstallMirrors,
-      DouyinReadStep.localEnvironment,
+      CreatorReadStep.localEnvironment,
       '正在切换本机环境下载源…',
       progress,
       (mirror) => _configure(
@@ -106,18 +103,19 @@ class DouyinCreatorRuntime {
           if (mirror != null) 'UV_PYTHON_INSTALL_MIRROR': mirror,
         },
         const Duration(minutes: 4),
-        onOutput: _forwardUvProgress(DouyinReadStep.localEnvironment, progress),
+        onOutput:
+            _forwardUvProgress(CreatorReadStep.localEnvironment, progress),
       ),
     );
-    progress(DouyinReadStep.dependencies, '正在下载抖音解析源码…');
+    progress(CreatorReadStep.dependencies, '正在下载抖音解析源码…');
     final f2Archive = await _f2Archive(
       support,
-      (message) => progress(DouyinReadStep.dependencies, message),
+      (message) => progress(CreatorReadStep.dependencies, message),
     );
-    progress(DouyinReadStep.dependencies, '正在解析并安装抖音解析依赖…');
+    progress(CreatorReadStep.dependencies, '正在解析并安装抖音解析依赖…');
     await _runWithMirrors(
       CreatorRuntimeSources.douyinPypiIndexes,
-      DouyinReadStep.dependencies,
+      CreatorReadStep.dependencies,
       '正在切换抖音解析依赖下载源…',
       progress,
       (pypiIndex) => _configure(
@@ -135,10 +133,10 @@ class DouyinCreatorRuntime {
         tools,
         environment,
         const Duration(minutes: 4),
-        onOutput: _forwardUvProgress(DouyinReadStep.dependencies, progress),
+        onOutput: _forwardUvProgress(CreatorReadStep.dependencies, progress),
       ),
     );
-    progress(DouyinReadStep.dependencies, '正在验证抖音解析依赖…');
+    progress(CreatorReadStep.dependencies, '正在验证抖音解析依赖…');
     await _configure(
         python,
         [
@@ -190,7 +188,7 @@ class DouyinCreatorRuntime {
   }
 
   void Function(String line) _forwardUvProgress(
-      DouyinReadStep step, DouyinReadProgress progress) {
+      CreatorReadStep step, CreatorReadProgress progress) {
     String? lastMessage;
     return (line) {
       final parsed = parseUvProgress(line);
@@ -203,9 +201,9 @@ class DouyinCreatorRuntime {
 
   Future<void> _runWithMirrors<T>(
     List<T> sources,
-    DouyinReadStep step,
+    CreatorReadStep step,
     String switchMessage,
-    DouyinReadProgress progress,
+    CreatorReadProgress progress,
     Future<void> Function(T source) run,
   ) async {
     for (var i = 0; i < sources.length; i++) {
@@ -219,8 +217,7 @@ class DouyinCreatorRuntime {
     }
   }
 
-  Future<String> _f2Archive(
-      Directory support, void Function(String) progress) {
+  Future<String> _f2Archive(Directory support, void Function(String) progress) {
     return CreatorComponentInstaller('community-douyin/components',
             supportDirectory: support)
         .prepare(
@@ -233,7 +230,8 @@ class DouyinCreatorRuntime {
     );
   }
 
-  static Future<String> prepareUv(Directory support, void Function(String) progress) {
+  static Future<String> prepareUv(
+      Directory support, void Function(String) progress) {
     final spec = CreatorRuntimeSources.uvWheelFor(Abi.current());
     if (spec == null) {
       throw const CreatorWorkflowException('当前系统暂不支持此解析组件。');

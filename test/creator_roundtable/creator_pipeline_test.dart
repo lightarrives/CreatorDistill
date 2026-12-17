@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_work_collector.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_channel_adapter.dart';
 import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_style.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_graph_topics.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_subtitles.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_service.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/channels/douyin/douyin_channel_adapter.dart';
 
 void main() {
   test('模型回复解析失败保留原文并区分中断和顶层类型', () {
@@ -80,7 +82,7 @@ void main() {
       'https://www.douyin.com/jingxuan?modal_id=abc',
     ]) {
       expect(() => DouyinCreatorService.normalizeLink(invalid),
-          throwsA(isA<DouyinCreatorException>()));
+          throwsA(isA<CreatorChannelException>()));
     }
     for (final modalInput in [
       'https://www.douyin.com/jingxuan?modal_id=7704140787852715762',
@@ -96,7 +98,7 @@ void main() {
 
   test('仅明确的抖音授权错误需要重新登录', () {
     for (final code in ['auth_required', 'auth_expired']) {
-      expect(DouyinCreatorException('登录失效', code: code).requiresLogin, isTrue);
+      expect(CreatorChannelException('登录失效', code: code).requiresLogin, isTrue);
     }
     for (final code in [
       'forbidden',
@@ -104,7 +106,7 @@ void main() {
       'connection_failed',
       null
     ]) {
-      expect(DouyinCreatorException('读取失败', code: code).requiresLogin, isFalse);
+      expect(CreatorChannelException('读取失败', code: code).requiresLogin, isFalse);
     }
   });
   test('新版相同方法沿用编号，合并当前证据并排除过期证据', () {
@@ -721,7 +723,7 @@ void main() {
 
   test('older pinned posts do not count towards the requested latest works',
       () async {
-    final result = await collectDouyinWorks(
+    final result = await collectCreatorWorks(
       authorId: 'author',
       latest: 2,
       fetch: (cursor, count) async => cursor == 0
@@ -747,11 +749,11 @@ void main() {
       () async {
     final visited = <(int, int)>[];
     Map<String, Object?>? saved;
-    final result = await collectDouyinWorks(
+    final result = await collectCreatorWorks(
       authorId: 'author',
       latest: 4,
       fetch: (cursor, count) async {
-        visited.add((cursor, count));
+        visited.add((cursor as int, count));
         return page(
             'author',
             [
@@ -771,11 +773,11 @@ void main() {
   test('latest requests only the remainder after an old pinned result',
       () async {
     final visited = <(int, int)>[];
-    final result = await collectDouyinWorks(
+    final result = await collectCreatorWorks(
       authorId: 'author',
       latest: 2,
       fetch: (cursor, count) async {
-        visited.add((cursor, count));
+        visited.add((cursor as int, count));
         return cursor == 0
             ? page(
                 'author',
@@ -799,7 +801,7 @@ void main() {
   test('latest resumes from collected work without scanning another page',
       () async {
     final work = {'id': 'a', 'published_at': 10};
-    final restored = await collectDouyinWorks(
+    final restored = await collectCreatorWorks(
       authorId: 'author',
       latest: 1,
       checkpoint: {
@@ -820,7 +822,7 @@ void main() {
     Map<String, Object?>? saved;
     final original = {'id': 'first', 'published_at': 4, 'media_url': 'signed'};
     await expectLater(
-      collectDouyinWorks(
+      collectCreatorWorks(
         authorId: 'author',
         latest: 2,
         fetch: (cursor, count) async {
@@ -833,11 +835,11 @@ void main() {
                 ],
                 3);
           }
-          throw const DouyinCreatorException('连接中断');
+          throw const CreatorChannelException('连接中断');
         },
         onPage: (progress) async => saved = progress,
       ),
-      throwsA(isA<DouyinCreatorException>()),
+      throwsA(isA<CreatorChannelException>()),
     );
     expect(saved, {
       'author_id': 'author',
@@ -848,13 +850,13 @@ void main() {
     });
     final visited = <int>[];
     final reloaded = <String>[];
-    final result = await collectDouyinWorks(
+    final result = await collectCreatorWorks(
       authorId: 'author',
       latest: 2,
       checkpoint: saved,
       archivedAuthor: {'id': 'author'},
       fetch: (cursor, count) async {
-        visited.add(cursor);
+        visited.add(cursor as int);
         expect(count, 1);
         return page(
             'author',
@@ -877,7 +879,7 @@ void main() {
 
   test('resumed pages can reuse the archived author profile', () async {
     final archived = {'id': 'author', 'name': '现有博主', 'avatar': 'example'};
-    final result = await collectDouyinWorks(
+    final result = await collectCreatorWorks(
       authorId: 'author',
       checkpoint: {
         'author_id': 'author',
@@ -907,7 +909,7 @@ void main() {
   test('a new sync requires an authoritative author profile on page one',
       () async {
     await expectLater(
-      collectDouyinWorks(
+      collectCreatorWorks(
         authorId: 'author',
         archivedAuthor: {'id': 'author', 'name': '现有博主'},
         fetch: (_, __) async => {
@@ -920,7 +922,7 @@ void main() {
           'author': {'id': 'author', 'profile_complete': false},
         },
       ),
-      throwsA(isA<DouyinCreatorException>()),
+      throwsA(isA<CreatorChannelException>()),
     );
   });
 
@@ -933,14 +935,14 @@ void main() {
       'works': {'first': 4},
     };
     await expectLater(
-      collectDouyinWorks(
+      collectCreatorWorks(
         authorId: 'author',
         checkpoint: checkpoint,
         archivedAuthor: {'id': 'author'},
         fetch: (_, __) async => throw StateError('no pages should be fetched'),
         restoreWork: (_) async => {'id': 'other'},
       ),
-      throwsA(isA<DouyinCreatorException>()),
+      throwsA(isA<CreatorChannelException>()),
     );
   });
 
@@ -949,8 +951,8 @@ void main() {
       (int cursor, int count) async => page('author', [], cursor),
       (int cursor, int count) async => page('someone-else', [], null),
     ]) {
-      await expectLater(collectDouyinWorks(authorId: 'author', fetch: fetch),
-          throwsA(isA<DouyinCreatorException>()));
+      await expectLater(collectCreatorWorks(authorId: 'author', fetch: (cursor, count) => fetch(cursor as int, count)),
+          throwsA(isA<CreatorChannelException>()));
     }
   });
 
@@ -971,7 +973,7 @@ void main() {
 
   test('防风控随机休眠在普通页与每 5 页冷却区间内波动', () {
     for (var page = 1; page <= 10; page++) {
-      final delay = douyinAntiBanPageDelay(page);
+      final delay = creatorPageDelay(page);
       if (page % 5 == 0) {
         expect(delay.inMilliseconds, inInclusiveRange(15000, 28000));
       } else {
@@ -980,7 +982,7 @@ void main() {
     }
     for (var i = 0; i < 10; i++) {
       expect(
-        douyinAntiBanMediaDelay().inMilliseconds,
+        creatorMediaDelay().inMilliseconds,
         inInclusiveRange(600, 1600),
       );
     }
@@ -991,7 +993,7 @@ void main() {
     final pausedPages = <int>[];
     Map<String, Object?>? checkpoint;
     await expectLater(
-      collectDouyinWorks(
+      collectCreatorWorks(
         authorId: 'author',
         fetch: (cursor, count) async {
           if (cursor == 0) {
@@ -1000,7 +1002,7 @@ void main() {
           if (cursor == 20) {
             return page('author', [{'id': '100000000002', 'published_at': 9}], 40);
           }
-          throw const DouyinCreatorException('触发限流', code: 'rate_limited');
+          throw const CreatorChannelException('触发限流', code: 'rate_limited');
         },
         onPageWorks: (_, works) async =>
             savedBatches.add([for (final w in works) w['id'] as String]),
@@ -1008,7 +1010,7 @@ void main() {
         pageDelay: (_) => const Duration(milliseconds: 5),
         onPause: (_, completedPages) async => pausedPages.add(completedPages),
       ),
-      throwsA(isA<DouyinCreatorException>()),
+      throwsA(isA<CreatorChannelException>()),
     );
     expect(savedBatches, [
       ['100000000001'],
@@ -1019,7 +1021,7 @@ void main() {
     expect(checkpoint?['next_cursor'], 40);
 
     final resumedBatches = <List<String>>[];
-    final resumed = await collectDouyinWorks(
+    final resumed = await collectCreatorWorks(
       authorId: 'author',
       checkpoint: checkpoint,
       archivedAuthor: {'id': 'author'},
@@ -1039,7 +1041,7 @@ void main() {
 
   test('限量同步不触发逐页落库，续传可按需补拉缺失媒体的已落库作品', () async {
     var pageWorksCalled = false;
-    final limited = await collectDouyinWorks(
+    final limited = await collectCreatorWorks(
       authorId: 'author',
       latest: 1,
       fetch: (cursor, count) async => page(
@@ -1056,7 +1058,7 @@ void main() {
     expect(limited.works.map((w) => w['id']), ['100000000002']);
 
     final restoredIds = <String>[];
-    final resumed = await collectDouyinWorks(
+    final resumed = await collectCreatorWorks(
       authorId: 'author',
       checkpoint: {
         'author_id': 'author',

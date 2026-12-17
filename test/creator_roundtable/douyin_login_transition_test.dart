@@ -1,5 +1,5 @@
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_login_transition.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_webview_environment.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/platform_login_transition.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/platform_webview_env.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -7,7 +7,7 @@ void main() {
   DateTime tick(int seconds) => start.add(Duration(seconds: seconds));
   const old = 'sessionid=old; sessionid_ss=old-ss';
   const fresh = 'sessionid=new; sessionid_ss=new-ss';
-  late DouyinLoginTransition login;
+  late PlatformLoginTransition login;
   late String current;
   late List<String> events;
 
@@ -24,7 +24,7 @@ void main() {
       );
 
   setUp(() {
-    login = DouyinLoginTransition(old);
+    login = PlatformLoginTransition(old);
     current = old;
     events = [];
   });
@@ -58,7 +58,7 @@ void main() {
           read: () async => old,
           clear: () async {},
         ),
-        throwsA(isA<DouyinWebViewException>()));
+        throwsA(isA<PlatformWebViewException>()));
     expect(login.observe(fresh, start), isFalse);
     expect(login.observe(fresh, tick(2)), isFalse);
     await prepare();
@@ -93,7 +93,7 @@ void main() {
   });
 
   test('首次授权不清除已有的浏览数据，允许只返回一个有效会话字段', () async {
-    login = DouyinLoginTransition('');
+    login = PlatformLoginTransition('');
     await prepare(renew: false);
     expect(events, isEmpty);
     expect(login.observe('sessionid_ss=fresh', start), isFalse);

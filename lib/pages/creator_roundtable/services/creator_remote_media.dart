@@ -6,10 +6,14 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 
 import '../../local_workspace/services/local_workspace_store.dart';
+import 'creator_image_ocr.dart';
+import 'core/creator_work_collector.dart';
+import 'core/creator_channel_adapter.dart';
+import 'core/creator_platform.dart';
 import 'creator_subtitles.dart';
-import 'douyin_creator_service.dart';
 
 typedef CreatorMediaReport = ({
   int archived,
@@ -42,6 +46,13 @@ String? creatorArchivedMediaName(Map metadata) {
       : null;
 }
 
+// Video notes can include publishing copy in article_body. Older archives
+// predate work_type, but still carry a validated media file name.
+bool creatorHasArticleBodyOnly(Map metadata) =>
+    metadata['work_type'] != 'video' &&
+    creatorArchivedMediaName(metadata) == null &&
+    (metadata['article_body'] as String? ?? '').trim().isNotEmpty;
+
 class CreatorRemoteMedia {
   CreatorRemoteMedia({HttpClientAdapter? adapter})
       : _http = Dio(BaseOptions(
@@ -52,7 +63,7 @@ class CreatorRemoteMedia {
           validateStatus: (status) => status != null,
           headers: const {
             HttpHeaders.refererHeader: 'https://www.douyin.com/',
-            HttpHeaders.userAgentHeader: DouyinCreatorService.userAgent,
+            HttpHeaders.userAgentHeader: CreatorPlatformSpec.desktopUserAgent,
           },
         )) {
     if (adapter != null) _http.httpClientAdapter = adapter;
@@ -65,19 +76,7 @@ class CreatorRemoteMedia {
       uri.userInfo.isEmpty &&
       uri.port == 443 &&
       !uri.hasFragment &&
-      const [
-        'douyinvod.com',
-        'douyinvod.net',
-        'douyin.com',
-        'douyinstatic.com',
-        'amemv.com',
-        'bytecdn.cn',
-        'snssdk.com',
-        'douyinpic.com',
-        'douyincdn.com',
-        'byteimg.com',
-        'zjcdn.com',
-      ].any((domain) => uri.host == domain || uri.host.endsWith('.$domain'));
+      CreatorPlatformSpec.isAllowedMediaHost(uri);
 
   /// Standalone video analysis uses the same redirect, host and file checks
   /// as creator archives but never inserts a creator or a work.
@@ -150,7 +149,7 @@ class CreatorRemoteMedia {
           interWorkDelay != null) {
         final delay = interWorkDelay();
         if (delay > Duration.zero) {
-          await waitDouyinPause(delay, cancelDone);
+          await waitCreatorReadPause(delay, cancelDone);
           if (cancel.isCancelled) break;
         }
       }
@@ -162,7 +161,7 @@ class CreatorRemoteMedia {
         input = await resolveWork(sourceId);
         if (cancel.isCancelled) break;
         if (input['id'] != sourceId) {
-          throw const DouyinCreatorException('重新读取的抖音作品标识不符。');
+          throw const CreatorChannelException('重新读取的作品标识不符。');
         }
         performedNetworkRead = true;
       }
@@ -202,8 +201,21 @@ class CreatorRemoteMedia {
       }
       if (cancel.isCancelled) break;
       final metadata = jsonDecode(work['metadata'] as String) as Map;
-      final imageUrls =
+      final savedImages =
           (metadata['images'] as List? ?? const []).cast<String>();
+      final resolvedImages =
+          (input['images'] as List? ?? const []).whereType<String>().toList();
+      final resolvedBody = '${input['body'] ?? ''}'.trim();
+      if ((savedImages.isEmpty && resolvedImages.isNotEmpty) ||
+          ((metadata['article_body'] as String? ?? '').trim().isEmpty &&
+              resolvedBody.isNotEmpty)) {
+        await store.saveCreatorResolvedImages(
+          workId: workId,
+          images: resolvedImages,
+          body: resolvedBody,
+        );
+      }
+      final imageUrls = savedImages.isNotEmpty ? savedImages : resolvedImages;
       if (imageUrls.isNotEmpty) {
         final previousFailures = failedImages;
         final imageDir = Directory('${root.path}/images');
@@ -233,6 +245,31 @@ class CreatorRemoteMedia {
             );
             saved = true;
             images++;
+            if (work['channel'] == CreatorPlatform.xiaohongshu.id &&
+                !cancel.isCancelled) {
+              try {
+                final text = await recognizeCreatorImage(bytes);
+                final prior = (metadata['image_ocr'] as Map?)?['$index'];
+                final unchanged = prior is Map && prior['image'] == source &&
+                    prior['text'] == text;
+                if (!cancel.isCancelled && text.isNotEmpty && !unchanged) {
+                  await store.saveCreatorImageText(
+                    workId: workId,
+                    sourceVersion: sourceVersion,
+                    index: index,
+                    image: source,
+                    text: text,
+                  );
+                  sourceVersion++;
+                }
+              } on MissingPluginException {
+                // Skip automatic OCR in environments without native OCR support.
+              } on FormatException {
+                // Image contains no recognizable text.
+              } on PlatformException {
+                // Keep archived image even if native OCR fails on a single frame.
+              }
+            }
           } on DioException catch (error) {
             debugPrint(
                 '[CreatorDistill] image transport: ${error.type.name}');
@@ -267,9 +304,9 @@ class CreatorRemoteMedia {
       }
       final url = input['media_url'];
       if (url is! String || url.isEmpty) {
-        if (url == '' && (input['images'] as List?)?.isEmpty == true) {
+        if ((url == null || url == '') && imageUrls.isEmpty && !subtitleSaved) {
           failed++;
-          onVideoFailure?.call('抖音没有提供可下载的原片地址。');
+          onVideoFailure?.call('平台没有提供可下载的原片地址。');
         } else if (subtitleSaved) {
           reportWorkComplete();
         }
@@ -376,8 +413,13 @@ class CreatorRemoteMedia {
         throw FormatException(
             '不支持该媒体域名 (${uri.host.split('.').reversed.take(2).toList().reversed.join('.')})');
       }
-      final response =
-          await _http.getUri<ResponseBody>(uri, cancelToken: cancel);
+      final response = await _http.getUri<ResponseBody>(
+        uri,
+        cancelToken: cancel,
+        options: Options(headers: {
+          HttpHeaders.refererHeader: CreatorPlatformSpec.refererForMediaUri(uri),
+        }),
+      );
       final stream = response.data!.stream;
       final status = response.statusCode;
       if ([301, 302, 303, 307, 308].contains(status)) {

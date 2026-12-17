@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_remote_media.dart';
 import 'package:creator_distill/pages/local_workspace/services/local_workspace_store.dart';
@@ -41,6 +43,71 @@ class _MediaAdapter implements HttpClientAdapter {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(sqfliteFfiInit);
+
+  test('小红书图片识别不增加视频逐字稿计数，重复导入卡片保留已识别证据', () async {
+    final store = await LocalWorkspaceStore.open(
+        factory: databaseFactoryFfi, path: inMemoryDatabasePath);
+    addTearDown(store.db.close);
+    final root = await Directory.systemTemp.createTemp('xhs-archive-');
+    addTearDown(() => root.delete(recursive: true));
+    const channel = MethodChannel('cn.qkfintech.zhiban/local-documents');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => '图片文字');
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const author = {'id': 'author'};
+    const card = {
+      'id': '111111111111111111111111',
+      'type': 'images',
+      'images': <String>[]
+    };
+    final saved = await store.importCreatorWorks(
+        author,
+        [
+          {...card, 'likes': 0, 'comments': 23, 'published_at': 123},
+        ],
+        channel: 'xiaohongshu');
+    final media = CreatorRemoteMedia(adapter: _MediaAdapter());
+    addTearDown(media.close);
+    var transcripts = 0;
+    final report = await media.archive(
+      store: store,
+      creatorId: saved.creatorId,
+      root: root,
+      cancel: CancelToken(),
+      works: [
+        {...card, 'restore_media': true}
+      ],
+      resolveWork: (id) async => {
+        'id': id,
+        'images': [
+          'https://img.xhscdn.com/image',
+          'https://img2.xhscdn.com/image',
+        ]
+      },
+      onTranscriptSaved: () => transcripts++,
+    );
+    expect(report.images, 2);
+    expect(transcripts, 0);
+    final before = creatorEvidence(await store.creatorWorks(saved.creatorId));
+    expect(before, hasLength(2));
+    await store.importCreatorWorks(author, [card], channel: 'xiaohongshu');
+    final rows = await store.creatorWorks(saved.creatorId);
+    expect(creatorEvidence(rows), before);
+    expect(rows.single['likes'], 0);
+    expect(rows.single['comments'], 23);
+    expect(rows.single['shares'], isNull);
+    expect(rows.single['published_at'], 123000);
+    final key = rows.single['id'] as String;
+    expect((await store.creatorWork(key))!['shares'], isNull);
+    await store.importCreatorWorks(
+        author,
+        [
+          {...card, 'shares': 0}
+        ],
+        channel: 'xiaohongshu');
+    expect((await store.creatorWork(key))!['shares'], 0);
+  });
 
   test('独立视频解析校验原片，拒绝无效内容和跨域重定向，不覆盖已有文件', () async {
     final root = await Directory.systemTemp.createTemp('video-download-');

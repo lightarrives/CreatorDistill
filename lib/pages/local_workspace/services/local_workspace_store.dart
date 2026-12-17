@@ -7,6 +7,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
 
+import '../../creator_roundtable/services/core/creator_platform.dart';
+
 typedef LocalRow = Map<String, Object?>;
 
 /// Authoritative local data. This is intentionally separate from the expiring
@@ -313,6 +315,19 @@ class LocalWorkspaceStore {
       SELECT creator_id, id FROM creator_works''');
   }
 
+  static const _interactionKeys = ['likes', 'comments', 'collects', 'shares'];
+
+  // Legacy SQLite columns are NOT NULL. Restore unavailable counts at the boundary.
+  LocalRow _restoreInteractionCounts(LocalRow row) {
+    if (row['channel'] != 'xiaohongshu') return row;
+    final metadata = jsonDecode(row['metadata'] as String) as Map;
+    final unknown = metadata['unknown_metrics'] as List? ?? const [];
+    return {
+      ...row,
+      for (final key in _interactionKeys) if (unknown.contains(key)) key: null,
+    };
+  }
+
   Future<List<LocalRow>> creatorWorks(String creatorId) async {
     final rows = await db.rawQuery('''
       SELECT work.* FROM creator_work_links AS link
@@ -320,7 +335,10 @@ class LocalWorkspaceStore {
       WHERE link.creator_id = ?
       ORDER BY work.published_at DESC, work.updated DESC
     ''', [creatorId]);
-    return [for (final row in rows) {...row, 'creator_id': creatorId}];
+    return [
+      for (final row in rows)
+        {..._restoreInteractionCounts(row), 'creator_id': creatorId},
+    ];
   }
 
   static String _stableCreatorId(String channel, String sourceId) =>
@@ -345,13 +363,13 @@ class LocalWorkspaceStore {
 
   Future<({String creatorId, int added})> _importCreatorWorks(
       Map<String, dynamic> author, List<Map<String, dynamic>> works,
-      {String channel = 'douyin',
+      {required String channel,
       String? syncJobId,
       Future<void> Function(Transaction, String, int)? saveProgress}) async {
     final sourceAccountId = '${author['id'] ?? ''}'.trim();
+    final workIdPattern = RegExp(r'^[A-Za-z0-9_-]{4,128}$');
     if (sourceAccountId.isEmpty ||
-        works.any((work) =>
-            !RegExp(r'^\d{10,24}$').hasMatch('${work['id'] ?? ''}'))) {
+        works.any((work) => !workIdPattern.hasMatch('${work['id'] ?? ''}'))) {
       throw StateError('渠道未返回稳定的博主或作品标识');
     }
     final creatorId = _stableCreatorId(channel, sourceAccountId);
@@ -404,7 +422,7 @@ class LocalWorkspaceStore {
       if (updated == 0) await txn.insert('creator_profiles', profile);
       for (final work in works) {
         final sourceWorkId = '${work['id']}';
-        final images = (work['images'] as List? ?? const [])
+        final incomingImages = (work['images'] as List? ?? const [])
             .whereType<String>()
             .where((value) {
               final url = Uri.tryParse(value);
@@ -426,11 +444,31 @@ class LocalWorkspaceStore {
             where: 'id = ?',
             whereArgs: [workId],
             limit: 1);
-        final title = '${work['title'] ?? ''}';
+        final isXhs = channel == 'xiaohongshu';
+        final incomingTitle = work['title']?.toString() ?? '';
+        final title = isXhs && incomingTitle.isEmpty
+            ? (old.firstOrNull?['title'] ?? '')
+            : incomingTitle;
         final oldMetadata = old.isEmpty
             ? <String, dynamic>{}
             : jsonDecode(old.single['metadata'] as String)
                 as Map<String, dynamic>;
+        // A profile card can omit the media already resolved from a note.
+        final images = isXhs && incomingImages.isEmpty && work['type'] != 'video'
+            ? (oldMetadata['images'] as List? ?? const []).cast<String>()
+            : incomingImages;
+        final missing =
+            (oldMetadata['unknown_metrics'] as List? ?? const []).toSet();
+        final metrics = <String, int>{};
+        for (final key in _interactionKeys) {
+          final value = (work[key] as num?)?.toInt();
+          if (isXhs && value == null) {
+            if (old.isEmpty) missing.add(key);
+            continue;
+          }
+          missing.remove(key);
+          metrics[key] = value ?? 0;
+        }
         final publisherId = work['publisher_account_id'] as String?;
         final knownPublisherId = oldMetadata['publisher_account_id'] as String?;
         final owner = old.firstOrNull?['creator_id'] as String? ?? creatorId;
@@ -456,20 +494,41 @@ class LocalWorkspaceStore {
                             jsonEncode(images)
                     ? 0
                     : 1);
+        final explicitSourceUrl = (work['source_url']?.toString() ?? '').trim();
+        final sourceQuery = Uri.tryParse(explicitSourceUrl)?.queryParameters;
+        String sourceParameter(String key) =>
+            [work[key], sourceQuery?[key], oldMetadata[key]]
+                .map((value) => (value?.toString() ?? '').trim())
+                .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+        final xsecToken = channel == 'xiaohongshu'
+            ? sourceParameter('xsec_token')
+            : '';
+        final xsecSource = channel == 'xiaohongshu'
+            ? sourceParameter('xsec_source')
+            : '';
+        final keepSourceUrl = explicitSourceUrl.isNotEmpty &&
+            (xsecToken.isEmpty || sourceQuery?['xsec_token'] == xsecToken) &&
+            (xsecSource.isEmpty || sourceQuery?['xsec_source'] == xsecSource);
         final row = <String, Object?>{
           'id': workId,
           'creator_id': owner,
           'channel': channel,
           'source_work_id': sourceWorkId,
           'title': title,
-          'cover_url': '${work['cover'] ?? ''}',
-          'source_url':
-              'https://www.douyin.com/${images.isEmpty && body.isEmpty ? 'video' : 'note'}/$sourceWorkId',
-          'published_at': ((work['published_at'] as num?)?.toInt() ?? 0) * 1000,
-          'likes': (work['likes'] as num?)?.toInt() ?? 0,
-          'comments': (work['comments'] as num?)?.toInt() ?? 0,
-          'collects': (work['collects'] as num?)?.toInt() ?? 0,
-          'shares': (work['shares'] as num?)?.toInt() ?? 0,
+          if (!isXhs || old.isEmpty || (work['cover'] ?? '') != '')
+            'cover_url': work['cover']?.toString() ?? '',
+          'source_url': keepSourceUrl
+              ? explicitSourceUrl
+              : CreatorPlatformSpec.workSourceUrl(
+                  channel: channel,
+                  sourceWorkId: sourceWorkId,
+                  isImageOrArticle: images.isNotEmpty || body.isNotEmpty,
+                  xsecToken: xsecToken,
+                  xsecSource: xsecSource,
+                ),
+          if (!isXhs || old.isEmpty || (work['published_at'] ?? 0) != 0)
+            'published_at': ((work['published_at'] as num?)?.toInt() ?? 0) * 1000,
+          ...metrics,
           'source_version': sourceVersion,
           'transcript': old.firstOrNull?['transcript'] ?? '',
           'status': old.firstOrNull?['status'] ?? 'archived',
@@ -477,9 +536,14 @@ class LocalWorkspaceStore {
           'updated': now,
           'metadata': jsonEncode({
             ...oldMetadata,
+            if (isXhs) 'unknown_metrics': missing.toList(),
             'publisher': work['publisher'] ?? oldMetadata['publisher'] ?? '',
             if (publisherId != null && publisherId.isNotEmpty)
               'publisher_account_id': publisherId,
+            if (xsecToken.isNotEmpty) 'xsec_token': xsecToken,
+            if (xsecSource.isNotEmpty) 'xsec_source': xsecSource,
+            if (work['type'] == 'video' || work['type'] == 'images')
+              'work_type': work['type'],
             'images': images,
             if (work['duration_ms'] case final int duration when duration > 0)
               'duration_ms': duration,
@@ -547,9 +611,11 @@ class LocalWorkspaceStore {
     Map<String, Object?> checkpoint, {
     required bool fullProfile,
     String? adoptSyncJob,
+    required String channel,
   }) async {
     final jobId = uuid.v4();
     final saved = await _importCreatorWorks(author, works,
+        channel: channel,
         saveProgress: (txn, creatorId, now) async {
       final active = await txn.query('creator_jobs',
           columns: ['id'],
@@ -591,8 +657,10 @@ class LocalWorkspaceStore {
   }
 
   Future<void> saveCreatorImportPage(String jobId, Map<String, dynamic> author,
-      List<Map<String, dynamic>> works, Map<String, Object?> checkpoint) async {
+      List<Map<String, dynamic>> works, Map<String, Object?> checkpoint,
+      {required String channel}) async {
     await _importCreatorWorks(author, works,
+        channel: channel,
         saveProgress: (txn, creatorId, now) async {
       final changed = await txn.update(
         'creator_jobs',
@@ -675,6 +743,43 @@ class LocalWorkspaceStore {
           },
           where: 'id = ?',
           whereArgs: [workId]);
+    });
+  }
+
+  Future<void> saveCreatorResolvedImages({
+    required String workId,
+    required List<String> images,
+    String? body,
+  }) async {
+    final cleaned = images
+        .where((value) {
+          final url = Uri.tryParse(value);
+          return url?.scheme == 'https' && url?.userInfo.isEmpty == true;
+        })
+        .take(30)
+        .toList();
+    final trimmedBody = (body ?? '').trim();
+    if (cleaned.isEmpty && trimmedBody.isEmpty) return;
+    await db.transaction((txn) async {
+      final rows = await txn.query('creator_works',
+          columns: ['metadata'], where: 'id = ?', whereArgs: [workId]);
+      if (rows.isEmpty) return;
+      final metadata = Map<String, dynamic>.from(
+          jsonDecode(rows.single['metadata'] as String) as Map);
+      final existingImages = metadata['images'] as List? ?? const [];
+      if (existingImages.isEmpty && cleaned.isNotEmpty) {
+        metadata['images'] = cleaned;
+      }
+      if ((metadata['article_body'] as String? ?? '').trim().isEmpty &&
+          trimmedBody.isNotEmpty) {
+        metadata['article_body'] = trimmedBody;
+      }
+      await txn.update(
+        'creator_works',
+        {'metadata': jsonEncode(metadata)},
+        where: 'id = ?',
+        whereArgs: [workId],
+      );
     });
   }
 
@@ -815,6 +920,26 @@ class LocalWorkspaceStore {
               limit: 1))
           .firstOrNull;
 
+  // Only published batches verified by the same extraction/review workflow
+  // are eligible. Increment this version when the extraction prompts change.
+  static const expertWorkflowVersion = 1;
+
+  Future<LocalRow?> publishedDistillation(String creatorId) async =>
+      (await db.rawQuery(r"""
+        SELECT expert.content, expert.evidence, job.result_payload
+        FROM creator_experts AS expert
+        JOIN creator_jobs AS job
+          ON json_extract(job.result_payload, '$.expert_id') = expert.creator_id
+         AND json_extract(job.result_payload, '$.expert_version') = expert.version
+        WHERE expert.creator_id = ? AND expert.status = 'published'
+          AND expert.version = (SELECT MAX(version) FROM creator_experts
+              WHERE creator_id = ? AND status = 'published')
+          AND job.kind = 'creator-expert' AND job.status = 'complete'
+          AND job.stage = 'published'
+          AND json_extract(job.request_payload, '$.workflow_version') = ?
+        LIMIT 1
+      """, [creatorId, creatorId, expertWorkflowVersion])).firstOrNull;
+
   Future<LocalRow?> publishedCreatorExpertVersion(
           String creatorId, int version) async =>
       (await db.rawQuery('''
@@ -867,10 +992,11 @@ class LocalWorkspaceStore {
     ''', [term, term]);
   }
 
-  Future<LocalRow?> creatorWork(String workId) async =>
-      (await db.query('creator_works',
-              where: 'id = ?', whereArgs: [workId], limit: 1))
-          .firstOrNull;
+  Future<LocalRow?> creatorWork(String workId) async {
+    final rows = await db.query('creator_works',
+        where: 'id = ?', whereArgs: [workId], limit: 1);
+    return rows.isEmpty ? null : _restoreInteractionCounts(rows.single);
+  }
 
   Future<List<LocalRow>> creatorAssets() =>
       db.query('creator_assets', orderBy: 'created DESC, rowid DESC');
@@ -998,7 +1124,7 @@ class LocalWorkspaceStore {
       'source_snapshot': jsonEncode(evidence),
       'request_payload': jsonEncode({
         'actor_id': 'community-local',
-        'workflow_version': 1,
+        'workflow_version': expertWorkflowVersion,
         'creator_ids': [creatorId],
         if (creatorIdentity != null) 'creator_identity': creatorIdentity,
         if (fromSync) 'trigger': 'work-sync',

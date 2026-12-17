@@ -32,20 +32,33 @@ class _VideoAnalysisPanelState extends State<VideoAnalysisPanel> {
     if (_authorizing) return;
     final parsed = parseVideoLinks(widget.input.text);
     if (task == null && parsed.links.isEmpty) {
-      _notice('请粘贴抖音视频的 HTTPS 链接，暂不支持主页或图文');
+      _notice('请粘贴抖音或小红书视频的 HTTPS 链接，暂不支持主页或图文');
       return;
     }
     setState(() => _authorizing = true);
     try {
       if (task == null || task.needsLogin) {
-        final cookie = await widget.analysis.session();
-        if (!mounted) return;
-        if (cookie.isEmpty || task?.needsLogin == true) {
-          final ok = await showRoundtableDialog<bool>(
-              context: context,
-              barrierDismissible: false,
-              builder: (_) => _DouyinAuthorizationDialog(priorSession: cookie));
-          if (!mounted || ok != true) return;
+        final platforms = task != null
+            ? {task.platform}
+            : {
+                for (final link in parsed.links)
+                  CreatorPlatform.detectFromText(link) ?? CreatorPlatform.douyin,
+              };
+        for (final platform in platforms) {
+          final cookie = await widget.analysis.sessionFor(platform);
+          if (!mounted) return;
+          if (cookie.isEmpty || task?.needsLogin == true) {
+            final ok = await showRoundtableDialog<bool>(
+                context: context,
+                barrierDismissible: false,
+                builder: (_) => PlatformAuthorizationDialog(
+                      platform: platform,
+                      priorSession: cookie,
+                      debugOnLoginPageLoaded:
+                          CreatorRoundtablePage.debugOnLoginPageLoaded,
+                    ));
+            if (!mounted || ok != true) return;
+          }
         }
       }
       if (task != null) {
@@ -58,10 +71,12 @@ class _VideoAnalysisPanelState extends State<VideoAnalysisPanel> {
         _filter = '';
         _current = widget.analysis.tasks.firstWhere((e) => e.batch == batch);
       });
-    } on DouyinWebViewException catch (error) {
+    } on PlatformWebViewException catch (error) {
+      _notice(error.message);
+    } on XhsSessionCheckException catch (error) {
       _notice(error.message);
     } catch (_) {
-      _notice('无法检查抖音登录状态，请重新授权后再试。');
+      _notice('无法检查平台登录状态，请重新授权后再试。');
     } finally {
       if (mounted) setState(() => _authorizing = false);
     }
@@ -236,7 +251,7 @@ class _VideoAnalysisPanelState extends State<VideoAnalysisPanel> {
                                   decoration: const InputDecoration(
                                       isCollapsed: true,
                                       border: InputBorder.none,
-                                      hintText: '粘贴一个或多个抖音视频链接，支持整段分享文案…',
+                                      hintText: '粘贴抖音或小红书视频链接，支持多条链接和分享文案…',
                                       filled: false,
                                       enabledBorder: InputBorder.none,
                                       focusedBorder: InputBorder.none)),
@@ -537,13 +552,12 @@ class _AnalysisResultState extends State<_AnalysisResult> {
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
           Row(children: [
-            ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: Image.asset(ClientAssets.path('assets/images/creator_roundtable_douyin.png'),
-                    width: 16, height: 16)),
+            roundtablePlatformIcon(task.platform, 16),
             const SizedBox(width: 6),
             Flexible(
-                child: Text(task.author.isEmpty ? '抖音' : '抖音  ·  ${task.author}',
+                child: Text(task.author.isEmpty
+                    ? task.platform.label
+                    : '${task.platform.label}  ·  ${task.author}',
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: _analysisMuted)),
             if ((task.info.published ?? 0) > 0 && MediaQuery.sizeOf(context).width > 1000)
               Text(' · ${_recordDate(task.info.published! * 1000)}', style: _analysisMuted),

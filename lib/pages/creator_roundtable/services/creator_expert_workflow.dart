@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import '../../local_workspace/services/local_workspace_store.dart';
+import 'core/creator_platform.dart';
 import 'creator_subtitles.dart';
 
 typedef CreatorCompletion = Future<String> Function(
@@ -386,7 +387,7 @@ List<Map<String, Object>> creatorEvidence(List<Map<String, Object?>> works) {
     if (metadata is! Map) continue;
     final cues = metadata['transcript_cues'] as List? ?? const [];
     final url = Uri.tryParse(work['source_url'] as String? ?? '');
-    if (url?.scheme != 'https' || url?.host != 'www.douyin.com') continue;
+    if (!CreatorPlatformSpec.isAllowedSourceWorkUrl(url)) continue;
     final title = normalizeCreatorWorkTitle(work['title']);
     for (final (index, cue) in cues.indexed) {
       if (cue is! Map ||
@@ -609,6 +610,88 @@ Future<LocalRow?> creatorExpertForQuestions(
     return null;
   } on TypeError {
     return null;
+  }
+}
+
+/// Remap completed groups by work, since new posts shift all batch indices.
+/// Only citations for unchanged works survive a revision. An empty reviewed
+/// group (no reusable method) also counts as completed.
+({Set<int> groups, List<Map<String, Object>> methods}) reusableCreatorGroups(
+  List<Map<String, Object>> evidence,
+  Map<String, Object> model,
+  LocalRow? published,
+) {
+  const empty = (groups: <int>{}, methods: <Map<String, Object>>[]);
+  if (published == null ||
+      model['provider_id'] == null ||
+      model['model_id'] == null) {
+    return empty;
+  }
+  try {
+    final prior = (jsonDecode(published['evidence'] as String) as List)
+        .map((e) => Map<String, Object>.from(e as Map))
+        .toList();
+    final result = jsonDecode(published['result_payload'] as String) as Map;
+    final models = result['batch_models'] as Map;
+    final done = (result['completed_groups'] as List).cast<int>().toSet();
+    final old = _partitionEvidence(prior);
+    final current = _partitionEvidence(evidence);
+    final byWork = {
+      for (final (i, group) in old.indexed) group.items.first['work_id']: i
+    };
+    if (byWork.length != old.length || byWork.containsKey(null)) return empty;
+    final reusable = <int>{};
+    final ids = <String>{};
+    for (final (index, group) in current.indexed) {
+      final previous = byWork[group.items.first['work_id']];
+      if (previous == null || !done.contains(previous)) continue;
+      final used = models['$previous'];
+      if (used is! Map ||
+          used['provider_id'] != model['provider_id'] ||
+          used['model_id'] != model['model_id']) {
+        continue;
+      }
+      final saved = old[previous].items;
+      if (saved.length != group.items.length) continue;
+      // A refreshed sharing URL does not change the underlying source.
+      if (group.items.indexed.any((pair) {
+        final (i, item) = pair;
+        return item['id'] != saved[i]['id'] ||
+            item['text'] != saved[i]['text'] ||
+            item['source_version'] != saved[i]['source_version'] ||
+            item['title'] != saved[i]['title'] ||
+            item['start_ms'] != saved[i]['start_ms'] ||
+            item['end_ms'] != saved[i]['end_ms'];
+      })) {
+        continue;
+      }
+      reusable.add(index);
+      ids.addAll(group.items.map((item) => item['id'] as String));
+    }
+    if (reusable.isEmpty) return empty;
+    final content = jsonDecode(published['content'] as String) as Map;
+    final methods = <Map<String, Object>>[];
+    for (final raw in (content['methods'] as List).cast<Map>()) {
+      final steps = <Map<String, Object>>[];
+      for (final step in (raw['steps'] as List).cast<Map>()) {
+        final refs = (step['evidence_ids'] as List)
+            .cast<String>()
+            .where(ids.contains)
+            .toList();
+        if (refs.isNotEmpty) {
+          steps.add({'action': step['action'] as String, 'evidence_ids': refs});
+        }
+      }
+      if (steps.isEmpty) continue;
+      // Do not reuse a method with a missing step or an ambiguous source.
+      if (steps.length != (raw['steps'] as List).length) return empty;
+      methods.add({...Map<String, Object>.from(raw), 'steps': steps});
+    }
+    return (groups: reusable, methods: methods);
+  } on FormatException {
+    return empty;
+  } on TypeError {
+    return empty;
   }
 }
 

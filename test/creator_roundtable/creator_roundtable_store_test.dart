@@ -5,10 +5,110 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
 import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_style.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/creator_remote_media.dart';
 import 'package:creator_distill/pages/local_workspace/services/local_workspace_store.dart';
 
 void main() {
   setUpAll(sqfliteFfiInit);
+
+  test('已发布 62 条后新增一条，只提炼新作，保留旧引用及断点', () async {
+    final store = await LocalWorkspaceStore.open(
+        factory: databaseFactoryFfi, path: inMemoryDatabasePath);
+    addTearDown(store.db.close);
+    final creator = await store.importCreatorWorks({'id': 'author'}, []);
+    final id = creator.creatorId;
+    const model = {'provider_id': 'provider', 'model_id': 'model'};
+    Map<String, Object> source(int n) => {
+          'work_id': 'w$n',
+          'id': 'w$n:1:0',
+          'source_version': 1,
+          'text': '原文$n',
+        };
+    final old = List.generate(62, source);
+    final job = await store.beginCreatorExpertJob(id, model, old);
+    final methods = <Map<String, Object>>[
+      {
+        'id': 'old-method',
+        'problem': '核实成本',
+        'applies_when': '采购',
+        'limits': '超支',
+        'steps': [
+          {
+            'action': '先看预算',
+            'evidence_ids': ['w0:1:0', 'w1:1:0']
+          },
+        ],
+      },
+    ];
+    await store.checkpointCreatorExpertJob(job, 62, 62, methods,
+        completedGroups: List.generate(62, (i) => i),
+        batchModels: {for (var i = 0; i < 62; i++) '$i': model});
+    expect(await store.publishedDistillation(id), isNull);
+    await store.publishCreatorExpert(
+        creatorId: id, jobId: job, methods: methods, evidence: old);
+    final published = await store.publishedDistillation(id);
+    final current = [source(62), ...old.reversed];
+    final reuse = reusableCreatorGroups(current, model, published);
+    expect(reuse.groups, {for (var i = 1; i <= 62; i++) i});
+    expect(reuse.methods, methods);
+    final next =
+        await store.beginCreatorExpertJob(id, model, current, fromSync: true);
+    await store.checkpointCreatorExpertJob(next, 0, 62, reuse.methods,
+        completedGroups: reuse.groups.toList());
+    await store.pauseCreatorExpertJob(next);
+    final saved = (await store.lastCreatorExpertJob(id))!;
+    final checkpoint = jsonDecode(saved['result_payload'] as String);
+    final calls = <String>[];
+    final merged = await buildCreatorMethods(current, (_, input) async {
+      if (input is List) {
+        calls.add(input.single['work_id']);
+        return jsonEncode({
+          'methods': [
+            {
+              'problem': '新作方法',
+              'steps': [
+                {
+                  'action': '核对报价',
+                  'evidence_ids': ['w62:1:0']
+                },
+              ]
+            },
+          ]
+        });
+      }
+      return '{"supported":[0]}';
+    },
+        completedGroups:
+            (checkpoint['completed_groups'] as List).cast<int>().toSet(),
+        acceptedMethods: (checkpoint['accepted_methods'] as List)
+            .map((e) => Map<String, Object>.from(e as Map))
+            .toList(),
+        requireComplete: true);
+    expect(calls, ['w62']);
+    expect(merged.map((m) => m['problem']), ['核实成本', '新作方法']);
+    expect(
+        reusableCreatorGroups(
+                current, {...model, 'model_id': 'changed'}, published)
+            .groups,
+        isEmpty);
+    expect(
+        reusableCreatorGroups(
+                current, {...model, 'provider_id': 'changed'}, published)
+            .groups,
+        isEmpty);
+    final changed = reusableCreatorGroups([
+      {...source(1), 'text': '更正'},
+      source(0),
+      {...source(2), 'source_version': 2},
+    ], model, published);
+    expect(changed.groups, {1});
+    expect((changed.methods.single['steps'] as List).single['evidence_ids'],
+        ['w0:1:0']);
+    await store.db.update(
+        'creator_jobs', {'request_payload': '{"workflow_version":0}'},
+        where: 'id = ?', whereArgs: [job]);
+    expect(await store.publishedDistillation(id), isNull);
+  });
 
   test('图谱批次和蒸馏断点在同一条任务里持久化', () async {
     final dir = await Directory.systemTemp.createTemp('roundtable-graph-resume-');
@@ -56,10 +156,11 @@ void main() {
       [first],
       firstCheckpoint,
       fullProfile: true,
+      channel: 'douyin',
     );
     await expectLater(
         store.beginCreatorImport(author, [second], firstCheckpoint,
-            fullProfile: true),
+            fullProfile: true, channel: 'douyin'),
         throwsStateError);
     expect(await store.creatorWorks(creatorId), hasLength(1));
     await store.db.close();
@@ -75,7 +176,8 @@ void main() {
       'cursors': [0, 20],
       'works': {first['id']!: 20, second['id']!: 10},
     };
-    await store.saveCreatorImportPage(jobId, author, [second], lastCheckpoint);
+    await store.saveCreatorImportPage(jobId, author, [second], lastCheckpoint,
+        channel: 'douyin');
     await store.updateCreatorImport(jobId,
         stage: 'transcribing', status: 'paused');
     await store.db.close();
@@ -93,6 +195,42 @@ void main() {
     await expectLater(store.resumeCreatorImport(jobId), throwsStateError);
     await store.updateCreatorImport(jobId, status: 'complete');
     expect(await store.lastResumableCreatorImport(creatorId), isNull);
+  });
+
+  test('小红书更新作品后保留链接来源参数', () async {
+    final dir = await Directory.systemTemp.createTemp('roundtable-xhs-source-');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = await LocalWorkspaceStore.open(
+        factory: databaseFactoryFfi, path: '${dir.path}/workspace.db');
+    addTearDown(store.db.close);
+    const author = {'id': 'xhs-author', 'name': '测试博主'};
+    const id = '111111111111111111111111';
+    final saved = await store.importCreatorWorks(author, [
+      {
+        'id': id,
+        'title': '小红书作品',
+        'type': 'video',
+        'article_body': '视频文案',
+        'xsec_token': 'fixture-token',
+        'source_url': 'https://www.xiaohongshu.com/explore/$id?xsec_source=pc_search',
+      },
+    ], channel: 'xiaohongshu');
+    await store.importCreatorWorks(author, [
+      {
+        'id': id,
+        'title': '更新作品',
+        'source_url': 'https://www.xiaohongshu.com/explore/$id',
+      },
+    ], channel: 'xiaohongshu');
+    final work = (await store.creatorWorks(saved.creatorId)).single;
+    final metadata = jsonDecode(work['metadata'] as String) as Map;
+    expect(metadata['xsec_source'], 'pc_search');
+    expect(metadata['work_type'], 'video');
+    expect(metadata['article_body'], '视频文案');
+    expect(creatorHasArticleBodyOnly(metadata), isFalse);
+    final source = Uri.parse(work['source_url'] as String);
+    expect(source.queryParameters['xsec_token'], 'fixture-token');
+    expect(source.queryParameters['xsec_source'], 'pc_search');
   });
 
   test('重开数据库后续传同步，作品和任务状态同时提交', () async {

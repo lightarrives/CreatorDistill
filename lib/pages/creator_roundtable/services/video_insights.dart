@@ -8,7 +8,8 @@ int? _number(Object? v) => v is int && v >= 0 ? v : null;
 
 class VideoInfo {
   String? workId;
-  int? updated, published, duration, commentTime, next;
+  int? updated, published, duration, commentTime;
+  Object? next;
   static const keys = ['likes', 'collects', 'comments', 'shares'];
   Map<String, int?> stats = {};
   List<VideoJson> comments = [];
@@ -49,7 +50,8 @@ class VideoInfo {
           .whereType<VideoJson>()
           .where((e) => e['text'] is String && e['id'] is String)
           .toList();
-      next = _number(raw['next']);
+      final cursor = raw['next'];
+      next = cursor is String && cursor.isNotEmpty ? cursor : _number(cursor);
       commentTime = _number(raw['comment_time']);
       if (raw['insight'] case final VideoJson value) {
         if (value['labels'] is List &&
@@ -126,7 +128,8 @@ extension VideoInsights on VideoAnalysis {
       if (!_disposed) await _save(t);
     } catch (e) {
       info.errors[key] = switch (e) {
-        DouyinCreatorException(:final message) => message,
+        CreatorChannelException(:final message) => message,
+        XhsSessionCheckException(:final message) => message,
         CreatorResponseParseException() ||
         FormatException() ||
         TypeError() =>
@@ -141,12 +144,15 @@ extension VideoInsights on VideoAnalysis {
     }
   }
 
-  Future<void> _douyin(
-      Future<void> Function(DouyinCreatorService, String) read) async {
-    final cookie = await session();
+  Future<void> _platformClient(
+      CreatorPlatform platform,
+      Future<void> Function(CreatorChannelAdapter, String) read) async {
+    final cookie = await sessionFor(platform);
     if (_disposed) return;
-    if (cookie.isEmpty) throw const DouyinCreatorException('请在平台授权中连接抖音后重试。');
-    final service = adapter();
+    if (cookie.isEmpty) {
+      throw CreatorChannelException('请在平台授权中连接${platform.label}后重试。');
+    }
+    final service = adapterFor(platform);
     _readers.add(service);
     try {
       await read(service, cookie);
@@ -159,7 +165,7 @@ extension VideoInsights on VideoAnalysis {
   Future<void> refreshStats(VideoTask t) => _runInsight(
       t,
       'stats',
-      (info) => _douyin((service, cookie) async {
+      (info) => _platformClient(t.platform, (service, cookie) async {
             final result = await service.readVideo(
                 cookie: cookie, link: t.link, onStatus: (_, __) {});
             final work = result['work'];
@@ -176,14 +182,14 @@ extension VideoInsights on VideoAnalysis {
         if (info.workId == null) {
           await refreshStats(t);
           if (info.workId == null) {
-            throw DouyinCreatorException(info.errors['stats'] ?? '暂未获取作品信息。');
+            throw CreatorChannelException(info.errors['stats'] ?? '暂未获取作品信息。');
           }
         }
         if (more && info.next == null) return;
-        await _douyin((client, cookie) async {
+        await _platformClient(t.platform, (client, cookie) async {
           final cursor = more ? info.next! : 0;
           final page = await client.readComments(
-              cookie: cookie, workId: info.workId!, cursor: cursor);
+              cookie: cookie, workId: info.workId!, link: t.link, cursor: cursor);
           final rows = <String, VideoJson>{
             if (more)
               for (final e in info.comments) e['id'] as String: e
@@ -196,8 +202,12 @@ extension VideoInsights on VideoAnalysis {
               'likes': _number(e['likes'])
             };
           }
-          final next = _number(page['next_cursor']);
-          info.next = next != null && next > cursor ? next : null;
+          final next = page['next_cursor'];
+          info.next = switch (next) {
+            int n when cursor is int && n > cursor => n,
+            String s when s.isNotEmpty && s != cursor => s,
+            _ => null,
+          };
           info.commentTime = DateTime.now().millisecondsSinceEpoch;
           info.comments = rows.values.toList()
             ..sort((a, b) => (b['likes'] ?? -1).compareTo(a['likes'] ?? -1));

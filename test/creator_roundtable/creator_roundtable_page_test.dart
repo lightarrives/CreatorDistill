@@ -19,6 +19,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:creator_distill/config/client_assets.dart';
 import 'package:creator_distill/widgets/ui/ui_network_image.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/channels/xiaohongshu/xhs_session_verifier.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_channel_adapter.dart';
 import 'package:creator_distill/pages/creator_roundtable/creator_asset_dialog.dart';
 import 'package:creator_distill/pages/creator_roundtable/creator_import_feedback.dart';
 import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_chat.dart';
@@ -26,10 +28,10 @@ import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_page
 import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_style.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_asset_workflow.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_expert_workflow.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_platform.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_remote_media.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_seat_portrait.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_runtime.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_service.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/channels/douyin/douyin_channel_adapter.dart';
 import 'package:creator_distill/app/roundtable_app.dart';
 import 'package:creator_distill/pages/local_workspace/local_workspace_controller.dart';
 import 'package:creator_distill/pages/local_workspace/services/local_workspace_store.dart';
@@ -88,6 +90,9 @@ class _RoundtableStore extends Fake implements LocalWorkspaceStore {
   Future<LocalRow?> latestCreatorExpert(String creatorId) async => null;
 
   @override
+  Future<LocalRow?> publishedDistillation(String creatorId) async => null;
+
+  @override
   Future<LocalRow?> lastCreatorExpertJob(String creatorId) async => null;
 
   @override
@@ -112,8 +117,9 @@ class _RoundtableStore extends Fake implements LocalWorkspaceStore {
       List<Map<String, dynamic>> works,
       Map<String, Object?> checkpoint,
       {required bool fullProfile,
-      String? adoptSyncJob}) async {
-    final saved = await importCreatorWorks(author, works);
+      String? adoptSyncJob,
+      required String channel}) async {
+    final saved = await importCreatorWorks(author, works, channel: channel);
     final id = saved.creatorId;
     importJobs[id] = {
       'id': id,
@@ -136,8 +142,9 @@ class _RoundtableStore extends Fake implements LocalWorkspaceStore {
 
   @override
   Future<void> saveCreatorImportPage(String jobId, Map<String, dynamic> author,
-      List<Map<String, dynamic>> works, Map<String, Object?> checkpoint) async {
-    await importCreatorWorks(author, works);
+      List<Map<String, dynamic>> works, Map<String, Object?> checkpoint,
+      {required String channel}) async {
+    await importCreatorWorks(author, works, channel: channel);
     importJobs[jobId] = {
       ...importJobs[jobId]!,
       'stage': checkpoint['next_cursor'] == null ? 'downloading' : 'saving',
@@ -365,7 +372,7 @@ class _WaitingSyncAdapter extends DouyinCreatorService {
   Future<Map<String, dynamic>> readAuthorPage({
     required String cookie,
     required String authorId,
-    required int cursor,
+    required Object cursor,
     int count = 20,
     required void Function(String) onStatus,
   }) {
@@ -379,7 +386,7 @@ class _WaitingSyncAdapter extends DouyinCreatorService {
     if (reads == 0) return;
     final current = reads == 1 ? request : nextRequest;
     if (!current.isCompleted) {
-      current.completeError(const DouyinCreatorException('连接已关闭'));
+      current.completeError(const CreatorChannelException('连接已关闭'));
     }
   }
 }
@@ -723,18 +730,21 @@ class _ProfileImportStore extends _ImportStore {
       List<Map<String, dynamic>> works,
       Map<String, Object?> checkpoint,
       {required bool fullProfile,
-      String? adoptSyncJob}) {
+      String? adoptSyncJob,
+      required String channel}) {
     adoptedSyncJob = adoptSyncJob;
     checkpoints.add(checkpoint);
     return super.beginCreatorImport(author, works, checkpoint,
-        fullProfile: fullProfile, adoptSyncJob: adoptSyncJob);
+        fullProfile: fullProfile, adoptSyncJob: adoptSyncJob, channel: channel);
   }
 
   @override
   Future<void> saveCreatorImportPage(String jobId, Map<String, dynamic> author,
-      List<Map<String, dynamic>> works, Map<String, Object?> checkpoint) {
+      List<Map<String, dynamic>> works, Map<String, Object?> checkpoint,
+      {required String channel}) {
     checkpoints.add(checkpoint);
-    return super.saveCreatorImportPage(jobId, author, works, checkpoint);
+    return super.saveCreatorImportPage(jobId, author, works, checkpoint,
+        channel: channel);
   }
 }
 
@@ -743,7 +753,7 @@ class _UpdateAdapter extends DouyinCreatorService {
   Future<Map<String, dynamic>> readAuthorPage({
     required String cookie,
     required String authorId,
-    required int cursor,
+    required Object cursor,
     int count = 20,
     required void Function(String) onStatus,
   }) async =>
@@ -757,19 +767,69 @@ class _UpdateAdapter extends DouyinCreatorService {
       };
 }
 
+class _ResumeCardStore extends _ProfileImportStore {
+  _ResumeCardStore({super.pendingSyncJob});
+  final captions = <String>[];
+
+  @override
+  Future<List<LocalRow>> creatorWorks(String creatorId) async => [
+    for (final row in works!)
+      if (row['type'] == 'video')
+        {...row, 'source_work_id': row['id'], 'source_version': 1, 'metadata': '{}'},
+  ];
+
+  @override
+  Future<void> saveCreatorTranscript({
+    required String workId,
+    required int sourceVersion,
+    required String transcript,
+    required List<Map<String, Object>> cues,
+    String source = 'local_subtitle',
+    String? archivedMedia,
+  }) async {
+    captions.add(workId);
+  }
+}
+
 class _ProfileImportAdapter extends DouyinCreatorService {
-  final fetchedCursors = <int>[];
+  _ProfileImportAdapter({this.platform = CreatorPlatform.douyin});
+
+  @override
+  final CreatorPlatform platform;
+
+  static const douyinAuthorId =
+      'MS4wLjABAAAA9mmcPZPaFIqlaHXNroR0LZ2fzmQIgqEg8dk9StS-YYM';
+  static const xhsAuthorId = '5f1a2b3c4d5e6f7a8b9c0d1e';
+  final fetchedCursors = <Object>[];
+  final details = <String>[];
+
+  @override
+  bool get requiresWorkDetailResolve => platform == CreatorPlatform.xiaohongshu;
+
+  @override
+  Future<Map<String, dynamic>> readSyncedWork({
+    required String cookie,
+    required String authorId,
+    required String workId,
+    required void Function(String) onStatus,
+  }) async {
+    details.add(workId);
+    return {'id': workId, 'subtitle_url': 'https://img.xhscdn.com/first'};
+  }
 
   @override
   Future<Map<String, dynamic>> read({
     required String cookie,
     required String link,
-    required DouyinReadProgress onStatus,
+    required CreatorReadProgress onStatus,
   }) async {
-    expect(link, 'https://v.douyin.com/VJEKll0I_Co/');
+    final isXhs = platform == CreatorPlatform.xiaohongshu;
+    expect(link, isXhs
+        ? 'https://www.xiaohongshu.com/user/profile/$xhsAuthorId'
+        : 'https://v.douyin.com/VJEKll0I_Co/');
     return {
       'author': {
-        'id': 'MS4wLjABAAAA9mmcPZPaFIqlaHXNroR0LZ2fzmQIgqEg8dk9StS-YYM',
+        'id': isXhs ? xhsAuthorId : douyinAuthorId,
         'name': '主页测试博主',
         'works': 25,
       },
@@ -780,7 +840,7 @@ class _ProfileImportAdapter extends DouyinCreatorService {
           'published_at': 20,
         },
       ],
-      'next_cursor': 20,
+      'next_cursor': isXhs ? 'xhs-page-2' : 20,
     };
   }
 
@@ -788,7 +848,7 @@ class _ProfileImportAdapter extends DouyinCreatorService {
   Future<Map<String, dynamic>> readAuthorPage({
     required String cookie,
     required String authorId,
-    required int cursor,
+    required Object cursor,
     int count = 20,
     required void Function(String) onStatus,
   }) async {
@@ -799,6 +859,11 @@ class _ProfileImportAdapter extends DouyinCreatorService {
         {
           'id': '100000000002',
           'title': '第二页作品',
+          if (requiresWorkDetailResolve) ...{
+            'type': 'video',
+            'images': <String>[],
+            'subtitle_url': '',
+          },
           'published_at': 10,
         },
       ],
@@ -846,17 +911,17 @@ class _ImportAdapter extends DouyinCreatorService {
   Future<Map<String, dynamic>> read({
     required String cookie,
     required String link,
-    required DouyinReadProgress onStatus,
+    required CreatorReadProgress onStatus,
   }) async {
     reads++;
     expect(link, 'https://v.douyin.com/QSOW49trZuA/');
     if (reads == 1) {
-      onStatus(DouyinReadStep.installationTool, '正在下载安装工具 · 34%');
+      onStatus(CreatorReadStep.installationTool, '正在下载安装工具 · 34%');
       await installation.future;
-      onStatus(DouyinReadStep.localEnvironment, '正在准备本机环境…');
-      throw const DouyinCreatorException('抖音解析组件准备超时，请重试。');
+      onStatus(CreatorReadStep.localEnvironment, '正在准备本机环境…');
+      throw const CreatorChannelException('抖音解析组件准备超时，请重试。');
     }
-    onStatus(DouyinReadStep.reading, '正在读取博主和作品…');
+    onStatus(CreatorReadStep.reading, '正在读取博主和作品…');
     return {
       'author': {
         'id': 'author-1',
@@ -1013,6 +1078,9 @@ void main() {
       ModelServiceStore? credentials,
       LocalModelClient? modelClient,
       String? douyinSession,
+      String? xhsSession,
+      Future<String> Function()? checkXhs,
+      CreatorChannelAdapter Function()? xhsAdapter,
       DouyinCreatorService Function()? adapter,
       CreatorRemoteMedia Function()? archiver,
       Duration Function(int)? pagePause,
@@ -1049,6 +1117,12 @@ void main() {
           creatorAssetDirectoryProvider.overrideWithValue(mediaDirectory),
         if (adapter != null)
           creatorDouyinAdapterProvider.overrideWithValue(adapter),
+        if (xhsAdapter != null)
+          creatorXhsAdapterProvider.overrideWithValue(xhsAdapter),
+        if (checkXhs != null)
+          creatorXhsSessionProvider.overrideWithValue(checkXhs)
+        else if (xhsSession != null)
+          creatorXhsSessionProvider.overrideWithValue(() async => xhsSession),
         if (archiver != null)
           creatorRemoteMediaProvider.overrideWithValue(archiver),
         creatorDouyinPagePauseProvider
@@ -1085,7 +1159,7 @@ void main() {
     expect(find.textContaining('去视频解析'), findsNothing);
     await tester.tap(find.text('添加博主'));
     await tester.pumpAndSettle();
-    expect(find.text('请粘贴一条抖音作品链接或分享文本。'), findsOneWidget);
+    expect(find.text('请粘贴一条有效的抖音或小红书博主主页、作品链接或分享文案。'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     const link = 'https://v.douyin.com/ABCD/';
     await tester.enterText(input, link);
@@ -1150,11 +1224,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('解析记录'), findsOneWidget);
     expect(find.text('开始解析'), findsOneWidget);
+    expect(find.text('粘贴抖音或小红书视频链接，支持多条链接和分享文案…'), findsOneWidget);
     await tester.tap(find.text('博主圆桌'));
     await tester.pumpAndSettle();
     expect(find.text('邀请第一位博主入席'), findsOneWidget);
     expect(find.text('视频解析'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('添加博主根据输入显示平台授权及进度', (tester) async {
+    await open(tester, const Size(1066, 744),
+        standalone: true, douyinSession: 'sessionid=dy');
+    await tester.enterText(find.byKey(const ValueKey('roundtable-welcome-link')),
+        'https://www.xiaohongshu.com/user/profile/5f1a2b3c4d5e6f7a8b9c0d1e');
+    await tester.tap(find.text('添加博主'));
+    await tester.pumpAndSettle();
+
+    final input = find.byKey(const ValueKey('roundtable-add-link'));
+    expect(tester.widget<TextField>(input).decoration!.hintText,
+        '粘贴抖音或小红书的博主主页、作品链接或分享文案');
+    expect(find.text('登录小红书并继续'), findsOneWidget);
+    await tester.tap(find.text('登录小红书并继续'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('连接你的小红书账号'), findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(find.text('检查链接和小红书登录状态'), findsOneWidget);
+    expect(find.text('准备抖音解析组件'), findsNothing);
+
+    await tester.enterText(input, 'https://v.douyin.com/ABCD/');
+    await tester.pumpAndSettle();
+    expect(find.text('抖音'), findsOneWidget);
+    expect(find.text('已授权'), findsOneWidget);
+    expect(find.text('识别博主  →'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('添加博主的非法链接提示列出两种平台', () {
+    for (final input in [
+      'https://example.invalid/work',
+      'https://www.douyin.com/unsupported',
+      'https://www.xiaohongshu.com/unsupported',
+    ]) {
+      expect(() => normalizeCreatorLink(input), throwsA(
+        isA<CreatorChannelException>().having(
+          (error) => error.message, 'message', contains('抖音或小红书'),
+        ),
+      ));
+    }
+    expect(normalizeCreatorLink('https://v.douyin.com/ABCD/').platform,
+        CreatorPlatform.douyin);
   });
 
   testWidgets('首次入席已登录时按回车直接识别，确认之前不导入', (tester) async {
@@ -1320,6 +1440,40 @@ void main() {
     expect(find.byKey(const ValueKey('roundtable-scene')), findsOneWidget);
   });
 
+  testWidgets('小红书验证失败时抖音继续检查，单独重试保留小红书提示', (tester) async {
+    final store = _ProfileImportStore();
+    for (final channel in ['xiaohongshu', 'douyin']) {
+      store.creators.add({
+        'id': channel,
+        'name': '更新测试$channel',
+        'work_count': 0,
+        'source_account_id': 'author',
+        'channel': channel,
+      });
+    }
+    await open(tester, const Size(1080, 800),
+        standalone: true,
+        store: store,
+        adapter: _UpdateAdapter.new,
+        mediaDirectory: () async => cache,
+        checkXhs: () async => throw const XhsSessionCheckException(),
+        douyinSession: 'fixture');
+    await _openCreatorPanel(tester);
+    expect(find.text('2 条待同步'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ListTile, '更新测试xiaohongshu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-sync')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(find.text(const XhsSessionCheckException().message), findsOneWidget);
+    expect(find.textContaining('检查抖音授权'), findsNothing);
+    await tester.tap(find.text('补齐往期作品'));
+    await tester.pumpAndSettle();
+    expect(find.text(const XhsSessionCheckException().message), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('独立版启动只检测，确认后仅同步选中的作品', (tester) async {
     final store = _ProfileImportStore();
     store.creators.add({
@@ -1391,6 +1545,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('补齐往期作品'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('只同步勾选的往期作品'), findsOneWidget);
+    expect(find.textContaining('复用符合条件的提炼结果'), findsOneWidget);
     expect(find.text('新增作品2'), findsNothing);
     expect(store.works, hasLength(1));
     await tester.tap(find.text('新增作品1'));
@@ -1745,7 +1901,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.importJobs['a']!['status'], 'paused');
     requests.lastWhere((a) => a.requested.isCompleted).detail.completeError(
-        const DouyinCreatorException('测试结束'));
+        const CreatorChannelException('测试结束'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('关闭面板'));
     await tester.pumpAndSettle();
@@ -1785,7 +1941,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.importJobs['a']!['status'], 'paused');
       requests.lastWhere((a) => a.requested.isCompleted).detail.completeError(
-          const DouyinCreatorException('测试结束'));
+          const CreatorChannelException('测试结束'));
       await tester.pumpAndSettle();
       expect(find.text('继续同步'), findsOneWidget);
       expect(find.text('0 / 2 条', findRichText: true), findsOneWidget);
@@ -2089,7 +2245,7 @@ void main() {
         lessThan(320));
     await tester.tap(find.text('读取作品'));
     await tester.pumpAndSettle();
-    expect(find.text('请粘贴一条抖音作品链接或分享文本。'), findsOneWidget);
+    expect(find.text('请粘贴一条有效的抖音或小红书博主主页、作品链接或分享文案。'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '取消'));
     await tester.pumpAndSettle();
     expect(dialog, findsNothing);
@@ -2540,8 +2696,13 @@ void main() {
     expect(thumbnail.imageUrl, cover);
     expect(tester.widget<ListTile>(first).leading, isA<SizedBox>());
     expect(find.byKey(const ValueKey('creator-work-image-0')), findsNothing);
-    expect(find.descendant(of: second, matching: find.byType(Image)),
-        findsOneWidget);
+    expect(
+      find.descendant(
+        of: second,
+        matching: find.byIcon(CupertinoIcons.play_rectangle),
+      ),
+      findsOneWidget,
+    );
     expect(tester.widget<ListTile>(first).selected, isTrue);
     expect(tester.widget<ListTile>(second).selected, isFalse);
     await tester.tap(find.text('第二条作品'));
@@ -3028,6 +3189,34 @@ void main() {
     expect(tester.widget<RoundtableSegmentItem>(audioTab).selected, isFalse);
     expect(find.text('原稿仍可读取。'), findsOneWidget);
     expect(find.text('音频验收作品'), findsWidgets);
+  });
+
+  testWidgets('小红书旧归档包含发布文案时仍显示原视频和转写状态', (tester) async {
+    await open(tester, const Size(1240, 900), creators: [
+      {'id': 'a', 'name': '视频博主', 'channel': 'xiaohongshu', 'work_count': 1}
+    ], works: [
+      {
+        'id': 'video',
+        'channel': 'xiaohongshu',
+        'title': '教学示例',
+        'source_version': 1,
+        'likes': 1,
+        'comments': 2,
+        'collects': 3,
+        'transcript': '逐句分析原文',
+        'metadata': jsonEncode({
+          'article_body': '视频的发布文案',
+          'local_media_file': '00000000-0000-0000-0000-000000000001.mp4',
+        }),
+        'source_url': 'https://www.xiaohongshu.com/explore/111111111111111111111111',
+      }
+    ]);
+    await _openCreatorPanel(tester);
+    await tester.tap(find.text('视频博主'));
+    await tester.pumpAndSettle();
+    expect(find.text('小红书图文'), findsNothing);
+    expect(find.text('原片已归档 · 已保存逐字稿'), findsOneWidget);
+    expect(find.text('视频的发布文案'), findsOneWidget);
   });
 
   testWidgets('图文要点卡和正文沿用原段落序号，窄窗口重排', (tester) async {
@@ -4476,7 +4665,7 @@ void main() {
         stopped.logs.any((entry) => entry.state == CreatorSyncLogState.active),
         isFalse);
     expect(find.text('…'), findsNothing);
-    adapter.detail.completeError(const DouyinCreatorException('测试结束'));
+    adapter.detail.completeError(const CreatorChannelException('测试结束'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -4668,82 +4857,98 @@ void main() {
     expect(bar().logsOpen, isTrue);
   });
 
-  testWidgets('再次添加已上桌博主的主页分享时提示已在圆桌中并自动接续已有断点', (tester) async {
-    const authorId = 'MS4wLjABAAAA9mmcPZPaFIqlaHXNroR0LZ2fzmQIgqEg8dk9StS-YYM';
-    final store = _ProfileImportStore(
-      pendingSyncJob: {
-        'id': 'old-sync-job',
-        'status': 'failed',
-        'request_payload': jsonEncode({'creator_id': 'a', 'latest': null}),
-        'model_snapshot': jsonEncode({'selection': null}),
-        'result_payload': jsonEncode({
-          'author_id': authorId,
-          'next_cursor': 60,
-          'cursors': [0, 20],
-          'persisted': true,
-          'works': {'100000000001': 20, '100000000009': 15},
-        }),
-      },
-    )..creators.add({
-        'id': 'a',
-        'name': '主页测试博主',
-        'source_account_id': authorId,
-        'work_count': 25,
-        'channel': 'douyin',
-      });
-    final adapter = _ProfileImportAdapter();
-    await open(
-      tester,
-      const Size(1200, 850),
-      store: store,
-      configureModels: true,
-      adapter: () => adapter,
-      douyinSession: 'fixture',
-    );
-    await _openCreatorPanel(tester);
-    await tester.tap(find.text('+ 添加博主'));
-    await tester.pumpAndSettle();
+  for (final platform in CreatorPlatform.values) {
+    testWidgets('再次添加已上桌的${platform.label}博主时自动接续已有断点', (tester) async {
+      final isXhs = platform == CreatorPlatform.xiaohongshu;
+      final authorId = isXhs ? _ProfileImportAdapter.xhsAuthorId : _ProfileImportAdapter.douyinAuthorId;
+      final Object nextCursor = isXhs ? 'xhs-page-3' : 60;
+      final makeStore = isXhs ? _ResumeCardStore.new : _ProfileImportStore.new;
+      final store = makeStore(
+        pendingSyncJob: {
+          'id': 'old-sync-job',
+          'status': 'failed',
+          'request_payload': jsonEncode({'creator_id': 'a', 'latest': null}),
+          'model_snapshot': jsonEncode({'selection': null}),
+          'result_payload': jsonEncode({
+            'author_id': authorId,
+            'next_cursor': nextCursor,
+            'cursors': isXhs ? ['', 'xhs-page-2'] : [0, 20],
+            'persisted': true,
+            'works': {'100000000001': 20, '100000000009': 15},
+          }),
+        },
+      )..creators.add({
+          'id': 'a',
+          'name': '主页测试博主',
+          'source_account_id': authorId,
+          'work_count': 25,
+          'channel': platform.id,
+        });
+      final adapter = _ProfileImportAdapter(platform: platform);
+      await open(
+        tester,
+        const Size(1200, 850),
+        store: store,
+        configureModels: true,
+        adapter: isXhs ? null : () => adapter,
+        douyinSession: isXhs ? '' : 'fixture',
+        xhsAdapter: isXhs ? () => adapter : null,
+        archiver: isXhs ? () => CreatorRemoteMedia(adapter: _WaitingCaptionAdapter()) : null,
+        mediaDirectory: () async => Directory.systemTemp,
+        xhsSession: isXhs ? 'fixture' : null,
+      );
+      await _openCreatorPanel(tester);
+      await tester.tap(find.text('+ 添加博主'));
+      await tester.pumpAndSettle();
 
-    const shareText =
-        '7- 长按复制此条消息，打开抖音搜索，查看TA的更多作品。 https://v.douyin.com/VJEKll0I_Co/ 5@7.com :9pm';
-    final field = find.descendant(
-      of: find.byKey(const ValueKey('roundtable-add-link')),
-      matching: find.byType(EditableText),
-    );
-    await tester.enterText(field, shareText);
-    await tester.tap(find.text('读取作品'));
-    await tester.pumpAndSettle();
+      final shareText = isXhs
+          ? 'https://www.xiaohongshu.com/user/profile/$authorId'
+          : '7- 长按复制此条消息，打开抖音搜索，查看TA的更多作品。 https://v.douyin.com/VJEKll0I_Co/ 5@7.com :9pm';
+      final field = find.descendant(
+        of: find.byKey(const ValueKey('roundtable-add-link')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(field, shareText);
+      await tester.tap(find.text('读取作品'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('已在圆桌中'), findsOneWidget);
-    expect(find.textContaining('检测到上次同步断点（已读 2 页 · 2 条）'), findsOneWidget);
+      expect(find.text('已在圆桌中'), findsOneWidget);
+      expect(find.textContaining('检测到上次同步断点（已读 2 页 · 2 条）'), findsOneWidget);
+      expect(find.textContaining('全部公开作品'), findsOneWidget);
 
-    await tester.tap(find.text('开始蒸馏'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('开始蒸馏'));
+      await tester.pumpAndSettle();
 
-    expect(store.adoptedSyncJob, 'old-sync-job');
-    expect(store.importJobs['a']?['status'], 'complete');
-    expect(adapter.fetchedCursors, [60]);
-    expect(store.creators.length, 1);
-    expect(tester.takeException(), isNull);
-  });
+      expect(store.adoptedSyncJob, 'old-sync-job');
+      expect(adapter.fetchedCursors, [nextCursor]);
+      expect(store.checkpoints.last['next_cursor'], isNull);
+      if (isXhs) {
+        expect(adapter.details, contains('100000000002'));
+        expect((store as _ResumeCardStore).captions, contains('100000000002'));
+      }
+      expect(store.importJobs['a']?['status'], 'complete');
+      expect(store.creators.length, 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   test('退出登录产生的标记和伪造的会话字段不能当成已授权', () {
     for (final value in ['deleted', 'NULL', '0', '""', 'x; sessionid=new']) {
-      expect(formatDouyinCookieHeader([
+      expect(CreatorPlatformSpec.douyin.formatCookieHeader([
         Cookie(name: 'sessionid', value: value, domain: '.douyin.com'),
       ]), isEmpty);
     }
   });
 
-  test('formatDouyinCookieHeader 优先精确域名去重并校验登录态字段', () {
+  test('CreatorPlatformSpec.douyin.formatCookieHeader 优先精确域名去重并校验登录态字段', () {
     expect(
-      formatDouyinCookieHeader([
+      CreatorPlatformSpec.douyin.formatCookieHeader([
         Cookie(name: 'ttwid', value: 'root', domain: '.douyin.com'),
         Cookie(name: 'other', value: 'x', domain: 'example.com'),
       ]),
       isEmpty,
     );
-    final header = formatDouyinCookieHeader([
+    final header = CreatorPlatformSpec.douyin.formatCookieHeader([
       Cookie(name: 'sessionid', value: 'old-wildcard', domain: '.douyin.com'),
       Cookie(name: 'sessionid', value: 'exact-host', domain: 'www.douyin.com'),
       Cookie(name: 'sessionid', value: 'sub-later', domain: '.douyin.com'),
@@ -5154,6 +5359,7 @@ void main() {
           localWorkspaceProvider.overrideWith((ref) async => controller),
           creatorDouyinSessionProvider
               .overrideWithValue(() => pendingSession.future),
+          creatorXhsSessionProvider.overrideWithValue(() async => ''),
         ],
         child: const MaterialApp(
           home: Scaffold(body: CreatorRoundtablePage()),
@@ -5169,7 +5375,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('检查中…'), findsOneWidget);
+    expect(find.text('检查中…'), findsNWidgets(2));
     expect(find.text('未授权'), findsNothing);
 
     pendingSession.complete('sessionid=hydrated-cookie');
@@ -5177,13 +5383,49 @@ void main() {
 
     expect(find.text('检查中…'), findsNothing);
     expect(find.text('已授权'), findsOneWidget);
+    expect(find.text('未授权'), findsOneWidget);
     expect(find.text('重新授权'), findsOneWidget);
+    expect(find.text('去授权'), findsOneWidget);
     await tester.tap(find.text('重新授权'));
     await tester.pumpAndSettle();
     expect(find.text('退出并重新登录'), findsOneWidget);
     await tester.tap(find.text('取消').last);
     await tester.pumpAndSettle();
     expect(find.text('已授权'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('配置渠道把小红书校验失败显示为待验证并可重试', (tester) async {
+    var checks = 0;
+    final controller = LocalWorkspaceController(_DelayedProfileRefreshStore());
+    await tester.binding.setSurfaceSize(const Size(1100, 780));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        localWorkspaceProvider.overrideWith((ref) async => controller),
+        creatorDouyinSessionProvider.overrideWithValue(() async => ''),
+        creatorXhsSessionProvider.overrideWithValue(() async {
+          if (++checks == 1) throw const XhsSessionCheckException();
+          return 'web_session=verified';
+        }),
+      ],
+      child: const MaterialApp(home: Scaffold(body: CreatorRoundtablePage())),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(_iconAction('关闭引导'));
+    await tester.pumpAndSettle();
+    await _openCreatorPanel(tester);
+    await tester.tap(find.text('配置渠道'));
+    await tester.pumpAndSettle();
+
+    final row = find.widgetWithText(ListTile, '小红书');
+    Finder label(String text) => find.descendant(of: row, matching: find.text(text));
+    expect(label('未授权'), findsNothing);
+    expect(label('待验证'), findsOneWidget);
+    await tester.tap(label('重试'));
+    await tester.pumpAndSettle();
+    expect(label('已授权'), findsOneWidget);
+    expect(label('待验证'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

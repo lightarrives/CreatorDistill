@@ -10,6 +10,7 @@ import 'services/creator_subtitles.dart';
 import 'services/creator_graph_topics.dart';
 import 'services/creator_graph_precedence.dart';
 import 'creator_roundtable_controls.dart';
+import 'services/core/creator_platform.dart';
 import 'creator_roundtable_style.dart';
 
 enum _GraphKind { author, creator, topic, method, condition }
@@ -832,8 +833,8 @@ class _CreatorRoundtableGraphState extends State<CreatorRoundtableGraph>
                                     }
                                     final url =
                                         Uri.tryParse('${source['url']}');
-                                    if (url?.scheme == 'https' &&
-                                        url?.host == 'www.douyin.com') {
+                                    if (CreatorPlatformSpec
+                                        .isAllowedSourceWorkUrl(url)) {
                                       launchUrl(url!,
                                           mode: LaunchMode.externalApplication);
                                     }

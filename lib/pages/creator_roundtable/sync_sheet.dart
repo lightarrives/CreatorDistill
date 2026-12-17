@@ -47,14 +47,19 @@ class _SyncSheetState extends State<_SyncSheet> {
   LocalWorkspaceStore get store => widget.store;
   _CreatorImportRun? watching;
   int tab = 0;
+  int _loadSeq = 0;
   bool loading = true;
   String? error;
   final selections = [<String>{}, <String>{}];
   final past = <String, Map<String, dynamic>>{};
-  final visited = <int>{};
-  int? cursor = 0;
+  final visited = <Object>{};
+  late Object? cursor =
+      CreatorPlatform.fromChannel(widget.creator['channel'] as String?) ==
+              CreatorPlatform.xiaohongshu
+          ? ''
+          : 0;
   Map<String, dynamic>? author;
-  DouyinCreatorService? reader;
+  CreatorChannelAdapter? reader;
   _CreatorRailJobs? jobs;
   late List<LocalRow> works = widget.works;
   List<LocalRow>? records;
@@ -106,13 +111,16 @@ class _SyncSheetState extends State<_SyncSheet> {
   }
 
   // Read only a bounded number of pages at a time. Never import during preview.
-  Future<void> _older() async {
-    final cookie = await host.ref.read(creatorDouyinSessionProvider)();
-    if (!alive) return;
+  Future<void> _older(int seq) async {
+    final platform =
+        CreatorPlatform.fromChannel(widget.creator['channel'] as String?);
+    final cookie = await readCreatorPlatformSession(host.ref, platform);
+    if (!alive || seq != _loadSeq) return;
     if (cookie.isEmpty) {
-      throw const DouyinCreatorException('请先连接抖音。', code: 'auth_required');
+      throw CreatorChannelException('请先连接${platform.label}。',
+          code: 'auth_required');
     }
-    final service = host.ref.read(creatorDouyinAdapterProvider)();
+    final service = createCreatorPlatformAdapter(host.ref, platform);
     reader = service;
     final pause = host.ref.read(creatorDouyinPagePauseProvider);
     final known = works.map((w) => w['source_work_id']).toSet();
@@ -124,7 +132,7 @@ class _SyncSheetState extends State<_SyncSheet> {
     try {
       for (int i = 0; i < 6 && cursor != null; i++) {
         if (i > 0) await Future<void>.delayed(pause(visited.length));
-        if (!alive) return;
+        if (!alive || seq != _loadSeq) return;
         final page = await service.readAuthorPage(
           cookie: cookie,
           authorId: source,
@@ -132,15 +140,18 @@ class _SyncSheetState extends State<_SyncSheet> {
           count: 20,
           onStatus: (_) {},
         );
-        if (!alive) return;
+        if (!alive || seq != _loadSeq) return;
         final profile = page['author'];
         final next = page['next_cursor'];
+        final validNext = next == null ||
+            (next is int && next >= 0) ||
+            (next is String && next.isNotEmpty);
         if (profile is! Map<String, dynamic> ||
             profile['id'] != source ||
             page['posts'] is! List ||
-            (next != null &&
-                (next is! int || next < 0 || next == cursor || visited.contains(next)))) {
-          throw const DouyinCreatorException('作品分页异常，请重新打开。');
+            !validNext ||
+            (next != null && (next == cursor || visited.contains(next)))) {
+          throw const CreatorChannelException('作品分页异常，请重新打开。');
         }
         if (profile['profile_complete'] != false) author ??= profile;
         final before = past.length;
@@ -155,50 +166,71 @@ class _SyncSheetState extends State<_SyncSheet> {
           }
         }
         visited.add(cursor!);
-        cursor = next as int?;
+        cursor = next;
         if (past.length > before) break;
       }
     } finally {
       service.close();
-      reader = null;
+      if (reader == service) reader = null;
     }
   }
 
   Future<void> _load(int target) async {
+    final seq = ++_loadSeq;
+    reader?.close();
+    reader = null;
     setState(() {
       tab = target;
       loading = true;
       error = null;
     });
+    String? nextError;
     try {
-      if (tab == 2) {
-        records = await store.creatorSyncHistory(id);
-      } else if (tab == 1) {
-        await _older();
+      if (target == 2) {
+        final history = await store.creatorSyncHistory(id);
+        if (seq != _loadSeq) return;
+        records = history;
+      } else if (target == 1) {
+        await _older(seq);
+        if (seq != _loadSeq) return;
       } else {
         // The same check may already be running in the roundtable.
         if (host._checking.isEmpty) {
           await host._checkUpdates(
             store,
             [widget.creator],
-            onFailure: (m) => error = m,
+            onFailure: (m) => nextError = m,
             quiet: true,
           );
         } else {
-          while (alive && host._checking.isNotEmpty) {
+          while (alive && seq == _loadSeq && host._checking.isNotEmpty) {
             await Future<void>.delayed(const Duration(milliseconds: 200));
           }
-          if (alive && host._updates[id] == null) error = '未能确认更新，请再检查一次。';
+          if (alive && seq == _loadSeq && host._updates[id] == null) {
+            nextError = '未能确认更新，请再检查一次。';
+          }
         }
+        if (seq != _loadSeq) return;
         selections[0].retainAll(items.map((w) => w['id'] as String));
       }
-    } on DouyinCreatorException catch (e) {
-      error = e.message;
+    } on CreatorChannelException catch (e) {
+      if (seq != _loadSeq) return;
+      nextError = e.message;
       if (e.requiresLogin && alive) await host._configureChannel();
+    } on XhsSessionCheckException catch (e) {
+      nextError = e.message;
+    } on PlatformWebViewException catch (e) {
+      nextError = e.message;
     } catch (_) {
-      error = '读取失败，请稍后重试。';
+      if (seq != _loadSeq) return;
+      nextError = '读取失败，请稍后重试。';
     }
-    if (alive) setState(() => loading = false);
+    if (alive && seq == _loadSeq) {
+      setState(() {
+        error = nextError;
+        loading = false;
+      });
+    }
   }
 
   Future<void> _watch(_CreatorImportRun run) async {
@@ -319,8 +351,9 @@ class _SyncSheetState extends State<_SyncSheet> {
     for (final work in works) {
       if (!ids.containsKey(work['source_work_id'])) continue;
       final metadata = host._creatorWorkMetadata(work);
-      if ((metadata['images'] as List? ?? const []).isNotEmpty ||
-          (metadata['article_body'] as String? ?? '').trim().isNotEmpty) {
+      if (metadata['work_type'] == 'images' ||
+          (metadata['images'] as List? ?? const []).isNotEmpty ||
+          creatorHasArticleBodyOnly(metadata)) {
         continue;
       }
       total++;
@@ -462,7 +495,7 @@ class _SyncSheetState extends State<_SyncSheet> {
             for (final (i, label) in ['新作品', '补齐往期作品', '同步记录'].indexed)
               Expanded(
                 child: InkWell(
-                  onTap: loading || tab == i
+                  onTap: tab == i
                       ? null
                       : () {
                           if (i == 2 ||
@@ -470,8 +503,12 @@ class _SyncSheetState extends State<_SyncSheet> {
                               (i == 0 && host._updates[id] == null)) {
                             _load(i);
                           } else {
+                            _loadSeq++;
+                            reader?.close();
+                            reader = null;
                             setState(() {
                               tab = i;
+                              loading = false;
                               error = null;
                             });
                           }
@@ -549,7 +586,15 @@ class _SyncSheetState extends State<_SyncSheet> {
             ),
           )
         else ...[
-          Text(tab == 0 ? '以下新作尚未同步，勾选后才会加入作品库。' : '仅显示尚未同步的往期作品，已自动去重。', style: _caption),
+          Text(
+            tab == 0 ? '只同步勾选的新作品。' : '只同步勾选的往期作品，已自动去重。',
+            style: _caption,
+          ),
+          if (works.isNotEmpty)
+            const Text(
+              '同步会复用符合条件的提炼结果。新提炼和知识整合会消耗模型额度。',
+              style: _caption,
+            ),
           Row(
             children: [
               Checkbox(

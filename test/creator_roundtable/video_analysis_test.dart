@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_channel_adapter.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/core/creator_platform.dart';
 import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_style.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/video_covers.dart';
 import 'package:creator_distill/pages/preview/native_media_player_panel.dart';
@@ -11,8 +13,7 @@ import 'package:creator_distill/pages/creator_roundtable/creator_roundtable_page
 import 'package:creator_distill/pages/creator_roundtable/services/creator_media_transcriber.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_remote_media.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/creator_subtitles.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_runtime.dart';
-import 'package:creator_distill/pages/creator_roundtable/services/douyin_creator_service.dart';
+import 'package:creator_distill/pages/creator_roundtable/services/channels/douyin/douyin_channel_adapter.dart';
 import 'package:creator_distill/pages/creator_roundtable/services/video_analysis.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,19 +21,19 @@ import 'package:flutter_test/flutter_test.dart';
 class _Videos extends DouyinCreatorService {
   @override
   Future<Map<String, dynamic>> readComments(
-          {required String cookie, required String workId, int cursor = 0}) async =>
+          {required String cookie, required String workId, String? link, Object cursor = 0}) async =>
       {
         'items': [
           {'id': 'a', 'text': '怎么做', 'likes': 8, 'user': 'secret'},
-          if (cursor > 0) {'id': 'b', 'text': '期待下一期', 'likes': 20}
+          if (cursor is int && cursor > 0) {'id': 'b', 'text': '期待下一期', 'likes': 20}
         ],
         'next_cursor': cursor == 0 ? 20 : null
       };
   @override
   Future<Map<String, dynamic>> readVideo(
-      {required String cookie, required String link, required DouyinReadProgress onStatus}) async {
+      {required String cookie, required String link, required CreatorReadProgress onStatus}) async {
     if (link.endsWith('/bad/')) {
-      throw const DouyinCreatorException('失效', code: 'auth_expired');
+      throw const CreatorChannelException('失效', code: 'auth_expired');
     }
     return {
       'author': {'name': '测试博主'},
@@ -169,7 +170,10 @@ void main() {
     final input = TextEditingController();
     addTearDown(input.dispose);
     for (final i in [0, 1, 2]) {
-      final t = VideoTask('link', 5, i)
+      final link = i == 1
+          ? 'https://www.xiaohongshu.com/explore/665544332211aabbccddeeff'
+          : 'https://www.douyin.com/video/740000000000000000$i';
+      final t = VideoTask(link, 5, i)
         ..busy = false
         ..status = '已完成'
         ..title = '测试视频标题第$i条\n这里是整段文案 #示例'
@@ -193,6 +197,8 @@ void main() {
     await tester.tap(find.textContaining('查看结果'));
     await tester.pumpAndSettle();
     expect(find.textContaining('/1.mp4'), findsOneWidget);
+    expect(find.text('小红书'), findsOneWidget);
+    expect(find.text('抖音'), findsNothing);
     expect(find.textContaining('整段文案'), findsNothing);
     expect(find.text('第0句台词').hitTestable(), findsOneWidget);
     expect(find.text('复制全文').hitTestable(), findsOneWidget);
@@ -262,6 +268,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('video-switch-0')));
     await tester.pumpAndSettle();
     expect(find.textContaining('/0.mp4'), findsOneWidget);
+    expect(find.text('抖音'), findsOneWidget);
+    expect(find.text('小红书'), findsNothing);
     expect(find.text('重新转写'), findsOneWidget);
     expect(find.byKey(const ValueKey('video-download-audio')).hitTestable(), findsOneWidget);
     expect(find.text('复制全文'), findsNothing);
@@ -279,6 +287,36 @@ void main() {
         isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('未授权的小红书笔记从独立视频解析打开对应授权向导', (tester) async {
+    final root = Directory.systemTemp.createTempSync('analysis-authorization');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final analysis = VideoAnalysis(
+      root: root,
+      mediaRoots: [root],
+      session: () async => '',
+      adapter: _Videos.new,
+      remote: _Files.new,
+      transcriber: _Speech.new,
+      pause: () => Duration.zero,
+      covers: _NoCovers(),
+    );
+    addTearDown(analysis.dispose);
+    const link = 'https://www.xiaohongshu.com/explore/665544332211aabbccddeeff?xsec_token=test';
+    final input = TextEditingController(text: link);
+    addTearDown(input.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: VideoAnalysisPanel(analysis: analysis, input: input)),
+    ));
+    await tester.tap(find.text('开始解析'));
+    await tester.pumpAndSettle();
+    expect(find.text('连接你的小红书账号'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(input.text, link);
+    expect(analysis.tasks, isEmpty);
+  });
+
   test('批量提取分享文本，过滤主页、图文与站外地址，按作品去重', () {
     final result = parseVideoLinks(r'''分享 https\://v.douyin.com/hello/，打开抖音
 https://www.douyin.com/video/123456789012?foo=bar https://www.douyin.com/?modal_id=123456789012
@@ -288,6 +326,45 @@ https://other.invalid/video/123456789012 https://www.douyin.com/user/demo https:
     expect(result.skipped, 3);
     expect(result.duplicates, 1);
   });
+  test('混合链接按平台读取，独立解析的历史记录保留平台和逐字稿', () async {
+    final root = await Directory.systemTemp.createTemp('studio-mixed-test');
+    addTearDown(() => root.delete(recursive: true));
+    final sessions = <CreatorPlatform>[];
+    final adapters = <CreatorPlatform>[];
+    final queue = VideoAnalysis(
+      root: root,
+      mediaRoots: [root],
+      session: () async => throw StateError('意外使用默认授权'),
+      adapter: () => throw StateError('意外使用默认渠道'),
+      platformSession: (platform) async {
+        sessions.add(platform);
+        return 'test';
+      },
+      platformAdapter: (platform) {
+        adapters.add(platform);
+        return _Videos();
+      },
+      remote: _Files.new,
+      transcriber: () => _Speech()..fail = false,
+      pause: () => Duration.zero,
+    );
+    addTearDown(queue.dispose);
+    final links = parseVideoLinks(
+        'https://www.xiaohongshu.com/explore/111111111111111111111111 '
+        'https://www.douyin.com/video/7400000000000000001');
+    queue.submit(links.links);
+    await queue.settled;
+    const platforms = [CreatorPlatform.xiaohongshu, CreatorPlatform.douyin];
+    expect(sessions, platforms);
+    expect(adapters, platforms);
+    final reopened = _openTestBatch(root);
+    addTearDown(reopened.dispose);
+    await reopened.load();
+    expect(reopened.tasks.map((t) => t.platform), platforms);
+    expect(reopened.tasks.map((t) => t.text), everyElement('本机转写'));
+    expect(reopened.tasks.every((t) => t.complete), isTrue);
+  });
+
   test('单条失败不阻塞批量解析，保留原视频，本机转写重试不重复下载，重启恢复逐字稿', () async {
     final root = await Directory.systemTemp.createTemp('studio-video-test');
     addTearDown(() => root.delete(recursive: true));
@@ -347,9 +424,40 @@ https://other.invalid/video/123456789012 https://www.douyin.com/user/demo https:
       expect(data, isNot(contains('fake-cookie')));
     }
   });
+  test('无时间戳的更新按平台顺序跨页判断，忽略置顶，遇到已归档作品停止', () async {
+    final pages = <Object>[];
+    final result = await detectCreatorUpdates<Object>(
+      authorId: 'author',
+      initialCursor: '',
+      local: [
+        {'source_work_id': 'zzz1', 'published_at': 0}
+      ],
+      delay: (_) => Duration.zero,
+      fetch: (cursor, count) async {
+        pages.add(cursor);
+        return {
+          'author': {'id': 'author'},
+          'posts': cursor == ''
+              ? [
+                  {'id': 'zzz1', 'published_at': 0, 'pinned': true},
+                  {'id': 'aaa1', 'published_at': 0},
+                ]
+              : [
+                  {'id': 'bbb1', 'published_at': 0},
+                  {'id': 'zzz1', 'published_at': 0},
+                  {'id': 'zzz2', 'published_at': 0},
+                ],
+          'next_cursor': cursor == '' ? 'page-2' : 'unused',
+        };
+      },
+    );
+    expect(pages, ['', 'page-2']);
+    expect(result.works.map((w) => w['id']), ['aaa1', 'bbb1']);
+  });
+
   test('增量检测过滤旧置顶和存量作品，保留尚未勾选的视频，按时间跨页', () async {
     final pages = <int>[];
-    final update = await detectCreatorUpdates(
+    final update = await detectCreatorUpdates<int>(
         authorId: 'a',
         local: [
           {'source_work_id': 'known', 'published_at': 5000}
